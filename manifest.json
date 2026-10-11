@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "com.eldtechnologies.juice",
+  "name": "Juice",
+  "version": "0.1.0",
+  "author": "ELD Technologies",
+  "license": "MIT",
+  "description": "Animated, theme-coloured window borders, rounded corners, a soft accent glow and nicer window motion. Pure Hyprland config: no compiled code goes into the compositor.",
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Juice",
+    "description": "Window border, glow and motion settings.",
+    "category": "Appearance",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "preset": "juicy",
+      "showIcon": true
+    },
+    "schema": [
+      {
+        "key": "preset",
+        "type": "enum",
+        "label": "Look",
+        "options": [
+          "subtle",
+          "juicy",
+          "max"
+        ],
+        "defaultValue": "juicy"
+      },
+      {
+        "key": "showIcon",
+        "type": "boolean",
+        "label": "Show the Juice icon in the bar (hidden, Juice keeps running)",
+        "defaultValue": true
+      }
+    ]
+  },
+  "homepage": "https://github.com/eldtechnologies/omarchy-plugin-juice"
+}

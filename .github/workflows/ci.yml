@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Lua for the generator tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.4
+          sudo ln -sf /usr/bin/lua5.4 /usr/local/bin/lua
+          sudo ln -sf /usr/bin/luac5.4 /usr/local/bin/luac
+
+      - name: Tests
+        run: node --test 'tests/*.test.mjs'
+
+      - name: Manifest is valid JSON with the expected entry points
+        run: |
+          node - <<'JS'
+          const fs = require("fs")
+          const m = JSON.parse(fs.readFileSync("manifest.json", "utf8"))
+          if (m.schemaVersion !== 1) throw new Error("schemaVersion")
+          if (m.id.startsWith("omarchy.")) throw new Error("reserved namespace")
+          for (const path of Object.values(m.entryPoints))
+            if (!fs.existsSync(path)) throw new Error(`missing entry point ${path}`)
+          const changelog = fs.readFileSync("CHANGELOG.md", "utf8")
+          if (!changelog.includes(`## ${m.version} `)) throw new Error(`CHANGELOG has no ${m.version} entry`)
+          const readme = fs.readFileSync("README.md", "utf8")
+          if (!readme.includes(`Version ${m.version} `)) throw new Error(`README doesn't say Version ${m.version}`)
+          console.log(m.id, m.version, "ok")
+          JS
+
+      - name: Shell scripts
+        run: |
+          for f in install.sh uninstall.sh; do bash -n "$f"; done
+          sh -n bin/juice-hook
+          shellcheck install.sh uninstall.sh bin/juice-hook
