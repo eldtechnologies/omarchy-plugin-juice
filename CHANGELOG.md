@@ -15,7 +15,13 @@ the panel shows it from there.
 - Custom colours: a `custom` palette of 2 to 5 colours of your own.
 - Plain apps: window classes that get a plain border and no glow.
 - My looks: save the current look under a name, apply or delete it later.
-- Colour swatches in the panel show the gradient in use.
+- Changes in the panel show at once (sent to Hyprland directly) and are
+  saved to `juice.lua` once you pause, so a change no longer stalls the
+  screen with two Hyprland reloads; a burst of changes costs one. The panel
+  says "saving…" and "saved".
+- Each colour choice in the panel shows its colours in your theme, and the
+  panel says when the theme makes the palettes look alike. Choosing Custom
+  starts from the colours in use; custom colours apply as you type.
 - Notifications when Juice can't work (no Lua config, `hyprland.lua` not
   writable, Hyprland errors in `juice.lua`).
 

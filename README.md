@@ -201,6 +201,10 @@ the whole class.
   limited to letters, digits, spaces and `. _ + -`. Nothing you or a theme
   types is copied into it as code. Look names are only ever shown in the
   panel.
+- A change in the panel is sent to Hyprland at once (the same `hyprctl
+  eval` route the shimmer uses), so it shows without a reload. `juice.lua`
+  is written once you pause for a second, and Hyprland's own autoreload
+  loads it; Juice reloads itself only if that doesn't happen.
 - Plain apps are one Hyprland window rule that gives those windows a solid
   border in the gradient's first colour and no shadow.
 - Your settings are also copied to

@@ -447,3 +447,19 @@ test("look names are cut at 24 characters, not mid-character", () => {
   assert.equal(Array.from(name).length, 24)
   assert.doesNotMatch(name, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/, "no lone surrogate")
 })
+
+test("liveLua is one valid chunk with the same look, minus window rules", () => {
+  const colors = J.parseColors(tokyoNight)
+  for (const preset of Object.keys(J.PRESETS))
+    for (const settings of [{ preset }, { preset, rotate: false }, { preset, glow: false, plainApps: ["mpv"] }]) {
+      const lua = J.liveLua(colors, settings)
+      assert.equal(luacOk("return " + lua), "", JSON.stringify(settings))
+      assert.doesNotMatch(lua, /window_rule/)
+      const out = runLua(lua)
+      const file = runLua(J.generate(colors, settings)).split("\n").filter((l) => !l.startsWith("window_rule"))
+      for (const line of file) if (line) assert.ok(out.includes(line), `${line} missing live`)
+    }
+  assert.match(runLua(J.liveLua(colors, { rotate: false })), /animation\{enabled=false,leaf=borderangle\}/)
+  assert.match(runLua(J.liveLua(colors, { glow: false })), /animation\{enabled=false,leaf=shadowangle\}/)
+  assert.doesNotMatch(J.liveLua(colors, {}), /enabled = false/, "nothing turned off for the full look")
+})

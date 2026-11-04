@@ -579,6 +579,23 @@ function _animation(leaf, speed, bezier, style) {
     + ", bezier = \"" + bezier + "\"" + (style ? ", style = \"" + style + "\"" : "") + " })"
 }
 
+// The same look as one `/eval` chunk, applied at once without a reload (a
+// reload stalls the compositor and restarts every animation). Window rules
+// are left out (eval would stack them; the file write that follows brings
+// them), and turning off rotation is made explicit, since the file just
+// leaves it out.
+function liveLua(colors, settings) {
+  var s = resolveSettings(settings)
+  var body = generate(colors, s).split("\n").filter(function(line) {
+    return line.indexOf("hl.window_rule(") !== 0 && line.indexOf("--") !== 0
+  })
+  if (!s.rotate || !(s.glow && s.glowStrength > 0)) {
+    if (!s.rotate) body.push("hl.animation({ leaf = \"borderangle\", enabled = false })")
+    body.push("hl.animation({ leaf = \"shadowangle\", enabled = false })")
+  }
+  return "(function()\n" + body.join("\n") + "\nend)()"
+}
+
 // colors (from parseColors) + settings (from resolveSettings) -> juice.lua text.
 function generate(colors, settings) {
   var s = resolveSettings(settings)
@@ -667,6 +684,6 @@ if (typeof module !== "undefined") {
     withUserPresetApplied: withUserPresetApplied, currentUserPreset: currentUserPreset,
     SETTINGS_VERSION: SETTINGS_VERSION, savedSettings: savedSettings, restoredEntry: restoredEntry,
     USER_PRESETS_MAX: USER_PRESETS_MAX, PLAIN_APPS_MAX: PLAIN_APPS_MAX,
-    shimmerStops: shimmerStops, shimmerLua: shimmerLua, SHIMMER_TICK_MS: SHIMMER_TICK_MS
+    shimmerStops: shimmerStops, shimmerLua: shimmerLua, liveLua: liveLua, SHIMMER_TICK_MS: SHIMMER_TICK_MS
   }
 }

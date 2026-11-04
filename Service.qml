@@ -155,7 +155,7 @@ Item {
     // is about to restore.
     if (entry && Juice.findEntry(root.barConfig).settingsVersion === Juice.SETTINGS_VERSION)
       root.saveSettings(entry)
-    regenTimer.restart()
+    root.lookChanged()
   }
 
   Timer {
@@ -169,6 +169,124 @@ Item {
       // If it doesn't come back marked, try again (updateSettings restarts
       // this timer on the next change; this covers no change at all).
       if (root.restoreAttempts < 5) restart()
+    }
+  }
+
+  // A settings change shows at once (liveLua over /eval, no reload), and
+  // is written to juice.lua once changes stop for a moment: a reload stalls
+  // the compositor and restarts every animation, so a burst of changes (a
+  // slider drag) costs one. Before anything was generated, the first write
+  // goes straight away.
+  function lookChanged() {
+    if (root.lastGenerated === "") {
+      regenTimer.restart()
+      return
+    }
+    liveTimer.restart()
+    settleTimer.restart()
+  }
+
+  // True while a change is shown but not yet in juice.lua.
+  readonly property bool saving: settleTimer.running || writeProcess.running || hookProcess.running
+    || regenTimer.running
+
+  property string pendingLiveLua: ""
+  property bool liveApplied: false
+  property var liveSocket: null
+
+  function sendLive() {
+    if (!root.juiceActive || !root.effective) return
+    root.pendingLiveLua = Juice.liveLua(root.palette, root.effective)
+    if (!root.liveSocket) root.sendPendingLive()
+  }
+
+  function sendPendingLive() {
+    if (root.pendingLiveLua === "" || !root.juiceActive) return
+    var request = "/eval " + root.pendingLiveLua
+    root.pendingLiveLua = ""
+    // The live chunk sets the border too: the next shimmer step must be
+    // sent even if it equals the last one. It is not a shimmer step itself
+    // (marking it as one made every change with shimmer off reload), but it
+    // is live state a reload must clear if juice stops being loaded.
+    root.sentShimmerLua = ""
+    root.liveApplied = true
+    liveWatchdog.restart()
+    root.liveSocket = liveSocketComponent.createObject(root, { path: Hyprland.requestSocketPath, request: request })
+    root.liveSocket.connected = true
+  }
+
+  function finishLive(socket) {
+    if (!socket || socket !== root.liveSocket) return
+    root.liveSocket = null
+    socket.connected = false
+    socket.destroy()
+    liveWatchdog.stop()
+    root.sendPendingLive()
+  }
+
+  Timer {
+    id: liveTimer
+    interval: 30
+    onTriggered: root.sendLive()
+  }
+
+  Timer {
+    id: settleTimer
+    interval: 1200
+    onTriggered: root.regenerate()
+  }
+
+  Timer {
+    id: liveWatchdog
+    interval: 2000
+    onTriggered: root.finishLive(root.liveSocket)
+  }
+
+  Component {
+    id: liveSocketComponent
+    Socket {
+      id: live
+      property string request: ""
+      property bool written: false
+      parser: SplitParser {
+        splitMarker: ""
+        onRead: function(data) {
+          if (data.trim() !== "ok") console.warn("juice: Hyprland rejected a live change: " + data)
+        }
+      }
+      onError: function(error) {
+        if (error !== 1 && !connected) root.finishLive(live)
+      }
+      onConnectedChanged: {
+        if (connected) {
+          if (written) return
+          write(request)
+          flush()
+          written = true
+        } else {
+          root.finishLive(live)
+        }
+      }
+    }
+  }
+
+  // After juice.lua is written, Hyprland's own watcher normally reloads it
+  // (misc:disable_autoreload off). Reloading as well cost a second stall,
+  // so reload only if its reload doesn't arrive.
+  property bool awaitingReload: false
+
+  function expectReload() {
+    root.awaitingReload = true
+    reloadFallbackTimer.restart()
+  }
+
+  Timer {
+    id: reloadFallbackTimer
+    interval: 700
+    onTriggered: {
+      if (!root.awaitingReload) return
+      root.awaitingReload = false
+      root.requestReload()
     }
   }
 
@@ -306,11 +424,22 @@ Item {
   // Shimmer switched off in the settings. (When the plugin is being
   // disabled, settings is null and the teardown reload restores everything.)
   onEffectiveChanged: {
-    if (effective && !effective.shimmer && (shimmerApplied || evalBusy)) clearShimmer()
+    if (!effective || effective.shimmer || !(shimmerApplied || evalBusy)) return
+    // The live chunk puts back the exact colours shimmer changes, so it
+    // undoes a step without a reload. A step still in flight could land
+    // after it, so then reload as before.
+    if (juiceActive && !evalBusy) {
+      shimmerApplied = false
+      pendingShimmerLua = ""
+      shimmerPhase = 0
+      liveTimer.restart()
+    } else {
+      clearShimmer()
+    }
   }
 
-  // Plugged in or unplugged: regenerate with or without the motion.
-  onBatterySavingChanged: if (settings) regenTimer.restart()
+  // Plugged in or unplugged: show and write with or without the motion.
+  onBatterySavingChanged: if (settings) root.lookChanged()
 
   // Juice stopped being loaded (hook gone, file gone). Usually the service
   // puts it back within a moment (and that reload drops any eval), so only
@@ -328,7 +457,7 @@ Item {
     id: restoreTimer
     interval: 1500
     onTriggered: {
-      if (root.juiceActive || !(root.shimmerApplied || root.evalBusy)) return
+      if (root.juiceActive || !(root.shimmerApplied || root.evalBusy || root.liveApplied || root.liveSocket)) return
       root.clearShimmer()
     }
   }
@@ -473,9 +602,9 @@ Item {
         root.writeBlocked = false
         root.writeFailLogged = false
         writeRetryTimer.stop()
-        // Hyprland loads the new file with this reload.
+        // Hyprland loads the new file with its own reload, or ours.
         root.hyprlandMissedJuice = false
-        root.requestReload()
+        root.expectReload()
       } else {
         root.writeBlocked = true
         if (!root.writeFailLogged)
@@ -618,7 +747,12 @@ Item {
     target: Hyprland
     function onRawEvent(event) {
       if (!event || event.name !== "configreloaded") return
+      if (root.awaitingReload) {
+        root.awaitingReload = false
+        reloadFallbackTimer.stop()
+      }
       root.shimmerApplied = root.evalBusy
+      root.liveApplied = root.liveSocket !== null
       root.sentShimmerLua = ""
       if (!configErrorsProcess.running) configErrorsProcess.running = true
       if (root.settings) regenTimer.restart()

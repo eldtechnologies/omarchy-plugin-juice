@@ -103,6 +103,22 @@ Panel {
   readonly property real columnGap: Style.space(18)
 
   property var pendingSettings: null
+  // "saved" shows for a moment after a save finishes.
+  property bool justSaved: false
+  readonly property bool serviceSaving: root.service ? root.service.saving === true : false
+  onServiceSavingChanged: {
+    if (root.serviceSaving) {
+      root.justSaved = false
+    } else {
+      root.justSaved = true
+      savedTimer.restart()
+    }
+  }
+  Timer {
+    id: savedTimer
+    interval: 1500
+    onTriggered: root.justSaved = false
+  }
   property int slidersDragging: 0
   // The popout owner, fixed when the panel opens: the bar tracks the open
   // panel by its owner, so changing it while open (by hiding or showing the
@@ -760,12 +776,15 @@ Panel {
           commit: function(text) { return root.saveLook(text) }
         }
 
+        // Changes show at once; this says when they are also saved
+        // (juice.lua is written once you pause, to spare reloads).
         Text {
           width: parent.width
-          visible: root.pluginVersion !== ""
+          visible: root.pluginVersion !== "" || text !== ""
           horizontalAlignment: Text.AlignRight
           textFormat: Text.PlainText
-          text: root.pluginVersion
+          text: (root.service && root.service.saving ? "saving…" : root.justSaved ? "saved" : "")
+            + (root.pluginVersion !== "" ? "   " + root.pluginVersion : "")
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
