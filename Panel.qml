@@ -25,10 +25,14 @@ Panel {
   property Item anchorItem: null
   property var hostWidget: null
 
-  readonly property var resolved: Juice.resolveSettings(root.settings)
-  readonly property bool custom: Juice.isCustom(root.settings)
-  readonly property var myLooks: Juice.userPresets(root.settings)
-  readonly property string myLook: Juice.currentUserPreset(root.settings)
+  // What the service runs on: right after an enable that is the restored
+  // settings (already marked), which the bar entry only gets a moment
+  // later. Editing from it means an early change isn't undone by the restore.
+  readonly property var entry: root.service && root.service.settings ? root.service.settings : root.settings
+  readonly property var resolved: Juice.resolveSettings(root.entry)
+  readonly property bool custom: Juice.isCustom(root.entry)
+  readonly property var myLooks: Juice.userPresets(root.entry)
+  readonly property string myLook: Juice.currentUserPreset(root.entry)
   // The gradient as it is now (without the closing stop), for the swatches.
   readonly property var stops: {
     var all = Juice.gradientStops(root.service ? root.service.palette : {}, root.resolved.palette,
@@ -41,7 +45,7 @@ Panel {
     ? String(ToplevelManager.activeToplevel.appId || "") : ""
   // The service of this plugin, for its status line; null until it exists.
   readonly property var service: root.bar && root.bar.shell ? root.bar.shell.serviceFor(root.moduleName) : null
-  readonly property bool iconShown: Juice.showIcon(root.settings)
+  readonly property bool iconShown: Juice.showIcon(root.entry)
 
   readonly property color foreground: root.bar ? root.bar.foreground : Color.foreground
   readonly property color dim: Qt.darker(root.foreground, 1.55)
@@ -85,7 +89,7 @@ Panel {
   }
 
   function set(key, value) {
-    var base = root.pendingSettings || root.settings
+    var base = root.pendingSettings || root.entry
     commitTimer.stop()
     root.pendingSettings = null
     return root.write(Juice.withSetting(base, key, value))
@@ -93,21 +97,21 @@ Panel {
 
   // Slider moves: coalesce, so a drag doesn't rewrite juice.lua per pixel.
   function setSoon(key, value) {
-    root.pendingSettings = Juice.withSetting(root.pendingSettings || root.settings, key, value)
+    root.pendingSettings = Juice.withSetting(root.pendingSettings || root.entry, key, value)
     if (!commitTimer.running) commitTimer.start()
   }
 
   function applyPreset(name) {
     commitTimer.stop()
     root.pendingSettings = null
-    root.write(Juice.withPreset(root.settings, name))
+    root.write(Juice.withPreset(root.entry, name))
   }
 
   // Whole-entry changes from helpers that take the current entry.
   function writeWith(helper, arg) {
     commitTimer.stop()
     root.pendingSettings = null
-    return root.write(helper(root.settings, arg))
+    return root.write(helper(root.entry, arg))
   }
 
   // A text setting: true when it was valid (stored, or already the value).
@@ -123,7 +127,7 @@ Panel {
     var name = Juice.cleanPresetName(text)
     if (name === "") return false
     root.writeWith(Juice.withUserPreset, name)
-    var saved = Juice.userPresets(Juice.withUserPreset(root.settings, name))
+    var saved = Juice.userPresets(Juice.withUserPreset(root.entry, name))
     return saved.some(function(p) { return p.name === name })
   }
 

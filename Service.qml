@@ -40,7 +40,10 @@ Item {
   readonly property string colorsPath: home + "/.local/state/omarchy/current/theme/colors.toml"
   readonly property string hookScriptPath: decodeURIComponent(
     String(Qt.resolvedUrl("bin/juice-hook")).replace(/^file:\/\//, ""))
-  readonly property string pluginDir: hookScriptPath.replace(/\/bin\/juice-hook$/, "")
+  // Empty unless it is clearly the plugin folder: teardown deletes the saved
+  // settings only when a folder it was given is gone.
+  readonly property string pluginDir: /\/bin\/juice-hook$/.test(hookScriptPath)
+    ? hookScriptPath.replace(/\/bin\/juice-hook$/, "") : ""
   // A copy of the settings outside shell.json: disabling deletes the bar
   // entry (and the settings on it), so the next enable restores them from
   // here. `omarchy plugin remove` deletes it (see juice-hook teardown).
@@ -171,11 +174,13 @@ Item {
 
   function saveSettings(entry) {
     var text = JSON.stringify(Juice.savedSettings(entry), null, 2) + "\n"
-    if (text === root.savedText || saveProcess.running && saveProcess.pendingText === text) return
+    // While a save runs, the newest text is what must end up on disk:
+    // queue it, or drop the queue if the running save already is it.
     if (saveProcess.running) {
-      saveProcess.queuedText = text
+      saveProcess.queuedText = text === saveProcess.pendingText ? "" : text
       return
     }
+    if (text === root.savedText) return
     var command = hookCommand(["save", root.savedPath, text])
     if (!command) return
     saveProcess.pendingText = text
@@ -436,8 +441,12 @@ Item {
     property string pendingText: ""
     property string queuedText: ""
     onExited: function(exitCode) {
-      if (exitCode === 0) root.savedText = pendingText
-      else console.warn("juice: could not save settings to " + root.savedPath)
+      if (exitCode === 0) {
+        root.savedText = pendingText
+        root.savedOnDisk = JSON.parse(pendingText)
+      } else {
+        console.warn("juice: could not save settings to " + root.savedPath)
+      }
       pendingText = ""
       if (queuedText !== "") {
         var next = queuedText

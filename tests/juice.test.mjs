@@ -150,7 +150,7 @@ test("panel helpers keep entries valid", () => {
   assert.equal(J.withSetting(entry, "borderSize", "junk").borderSize, undefined, "bad value: the preset's, so not stored")
   assert.deepEqual(J.withSetting(entry, "palette", "nope"), J.entrySettings(entry), "bad choice refused")
   assert.deepEqual(J.withSetting(entry, "__proto__", 1), J.entrySettings(entry), "unknown key refused")
-  assert.equal(J.withSetting(entry, "glow", "yes").glow, false, "booleans must be booleans")
+  assert.equal(J.withSetting(entry, "glow", "yes").glow, undefined, "booleans must be booleans: refused")
   assert.equal(J.withSetting(entry, "showIcon", true).showIcon, true)
 
   // A value equal to the preset's own is not stored (max: borderSize 4,
@@ -409,4 +409,41 @@ test("saved settings survive disable/enable, cleaned, without showIcon", () => {
     customColors: "#zzzzzz #000000", userPresets: "nope", settingsVersion: 99 })
   assert.deepEqual(hostile, { preset: "juicy", settingsVersion: J.SETTINGS_VERSION, palette: "custom" })
   assert.equal(J.generate({}, hostile), J.generate({}, { palette: "aurora" }))
+})
+
+test("booleans stored as text are dropped, never turned into false", () => {
+  const entry = { preset: "juicy", glow: "true", rotate: "true", shimmer: 1 }
+  const restored = J.restoredEntry(entry, entry)
+  for (const key of ["glow", "rotate", "shimmer"]) assert.equal(_hasOwn(restored, key), false, key)
+  assert.equal(J.resolveSettings(restored).glow, true)
+  assert.equal(J.withSetting({}, "glow", "false").glow, undefined)
+  assert.equal(J.withSetting({ preset: "subtle" }, "glow", true).glow, true)
+})
+function _hasOwn(o, k) { return Object.prototype.hasOwnProperty.call(o, k) }
+
+test("huge or hostile list settings are refused quickly", () => {
+  const start = Date.now()
+  const many = Array.from({ length: 150000 }, (_, i) => `a${i}`)
+  assert.equal(J.parsePlainApps(many.join(",")), null)
+  assert.equal(J.parsePlainApps(many), null)
+  assert.equal(J.parseCustomColors("#112233 ".repeat(100000)), null)
+  assert.equal(J.resolveSettings({ plainApps: many, customColors: many }).plainApps.length, 0)
+  assert.deepEqual(J.userPresets({ userPresets: many }), [])
+  assert.ok(Date.now() - start < 500, `took ${Date.now() - start} ms`)
+  assert.equal(J.parsePlainApps(Array.from({ length: 21 }, (_, i) => `x${i}`)), null, "21 apps: refused")
+  assert.equal(J.parsePlainApps(Array.from({ length: 20 }, (_, i) => `x${i}`)).length, 20)
+})
+
+test("a __proto__ key in the settings changes nothing", () => {
+  const entry = JSON.parse('{"preset":"max","__proto__":{"palette":"ocean","glow":false,"plainApps":["evil"]}}')
+  const copy = J.entrySettings(entry)
+  assert.equal(Object.getPrototypeOf(copy), Object.prototype)
+  assert.equal(copy.palette, undefined)
+  assert.deepEqual(J.restoredEntry({}, entry), { preset: "max", settingsVersion: J.SETTINGS_VERSION })
+})
+
+test("look names are cut at 24 characters, not mid-character", () => {
+  const name = J.cleanPresetName("🌈".repeat(30))
+  assert.equal(Array.from(name).length, 24)
+  assert.doesNotMatch(name, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/, "no lone surrogate")
 })

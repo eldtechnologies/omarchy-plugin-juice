@@ -29,8 +29,9 @@ the source before installing. In short, this plugin:
   killed write is cleared by a later write once it is a minute old) and
   `mktemp` files in `/tmp` while `hyprland.lua` is edited. It also keeps a
   copy of its settings in `~/.local/state/com.eldtechnologies.juice/settings.json`
-  (folder mode 700, file 600, written the same atomic way), deleted when
-  the plugin is removed. It never touches
+  (folder mode 700, set on every save, and refused if the folder is a
+  symlink; file 600, written the same atomic way), deleted when the plugin
+  is removed while enabled or by `uninstall.sh`. It never touches
   `/usr/share/omarchy`, the theme's files, or the rest of your Hyprland
   config;
 - generates Lua that Hyprland runs as configuration. Only clamped numbers,

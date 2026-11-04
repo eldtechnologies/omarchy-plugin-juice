@@ -342,3 +342,25 @@ test("teardown keeps the saved settings while the plugin is enabled, even if rem
   hook(dir, "teardown", files.shell, files.juice, files.hypr, ID, "0", saved, pluginDir)
   assert.ok(fs.existsSync(saved))
 })
+
+test("save tightens an existing folder and refuses a symlinked one", () => {
+  const dir = freshDir()
+  const state = path.join(dir, "state")
+  fs.mkdirSync(state, { mode: 0o755 })
+  assert.equal(hook(dir, "save", path.join(state, "settings.json"), "{}\n").status, 0)
+  assert.equal(fs.statSync(state).mode & 0o777, 0o700)
+
+  const elsewhere = path.join(dir, "elsewhere")
+  fs.mkdirSync(elsewhere)
+  fs.symlinkSync(elsewhere, path.join(dir, "linked"))
+  const r = hook(dir, "save", path.join(dir, "linked", "settings.json"), "{}\n")
+  assert.notEqual(r.status, 0)
+  assert.deepEqual(fs.readdirSync(elsewhere), [], "nothing written through the link")
+})
+
+test("teardown keeps the saved settings when it isn't told the plugin folder", () => {
+  const { files, saved } = savedFixture()
+  const dir = path.dirname(files.shell)
+  hook(dir, "teardown", files.shell, files.juice, files.hypr, ID, "0", saved, "")
+  assert.ok(fs.existsSync(saved))
+})

@@ -180,7 +180,8 @@ function _bool(value, fallback) {
 function _list(value) {
   if (Array.isArray(value)) return value
   if (value === null || typeof value !== "object" || typeof value.length !== "number") return null
-  var n = Math.min(value.length, 1000)
+  if (value.length > 1000) return null
+  var n = value.length
   var out = []
   for (var i = 0; i < n; i++) out.push(value[i])
   return out
@@ -213,8 +214,9 @@ var BOOL_KEYS = ["glow", "rotate", "shimmer", "batterySaver"]
 // string) -> ["rrggbb", ...], or null unless there are 2 to 5 of them and
 // every one is valid. All or nothing, so a typo can't silently drop a colour.
 function parseCustomColors(value) {
+  if (typeof value === "string" && value.length > 200) return null
   var items = typeof value === "string" ? value.split(/[\s,]+/) : _list(value)
-  if (!items) return null
+  if (!items || items.length > 50) return null
   var out = []
   for (var i = 0; i < items.length; i++) {
     if (items[i] === "") continue
@@ -229,8 +231,11 @@ function parseCustomColors(value) {
 // clean, deduplicated list, or null if any entry isn't a plain class name.
 // [] is valid: no plain apps.
 function parsePlainApps(value) {
+  // Bounded before any work: shell.json is untrusted, and this runs on
+  // every config change.
+  if (typeof value === "string" && value.length > 4000) return null
   var items = typeof value === "string" ? value.split(/[,\n]/) : _list(value)
-  if (!items) return null
+  if (!items || items.length > 200) return null
   var out = []
   for (var i = 0; i < items.length; i++) {
     if (typeof items[i] !== "string") return null
@@ -238,8 +243,9 @@ function parsePlainApps(value) {
     if (name === "") continue
     if (!APP_CLASS_RE.test(name)) return null
     if (out.indexOf(name) < 0) out.push(name)
+    if (out.length > PLAIN_APPS_MAX) return null
   }
-  return out.length <= PLAIN_APPS_MAX ? out : null
+  return out
 }
 
 // Battery saver: on battery, nothing that animates all the time.
@@ -284,7 +290,8 @@ var LOOK_EXTRA_KEYS = ["customColors"]
 function entrySettings(entry) {
   var out = {}
   if (entry && typeof entry === "object")
-    for (var key in entry) if (_has(entry, key) && key !== "id") out[key] = entry[key]
+    for (var key in entry)
+      if (_has(entry, key) && key !== "id" && key !== "__proto__") out[key] = entry[key]
   return out
 }
 
@@ -307,7 +314,9 @@ function _withSetting(entry, key, value) {
   } else if (_has(RANGES, key)) {
     out[key] = clampNumber(value, key, resolveSettings(entry)[key])
   } else if (BOOL_KEYS.indexOf(key) >= 0) {
-    out[key] = value === true
+    // Not a boolean (e.g. "true" from `omarchy bar set` without --json):
+    // refused, as resolveSettings ignores it, rather than stored as false.
+    if (typeof value === "boolean") out[key] = value
   } else if (key === "customColors") {
     var colors = parseCustomColors(value)
     if (colors) out.customColors = colors.map(function(hex) { return "#" + hex })
@@ -370,7 +379,9 @@ function cleanPresetName(name) {
   if (typeof name !== "string") return ""
   // Control characters out, whitespace collapsed.
   var clean = name.replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim()
-  return clean.length <= USER_PRESET_NAME_MAX ? clean : clean.slice(0, USER_PRESET_NAME_MAX).trim()
+  if (clean.length > 1000) clean = clean.slice(0, 1000)
+  var chars = Array.from(clean)
+  return chars.length <= USER_PRESET_NAME_MAX ? clean : chars.slice(0, USER_PRESET_NAME_MAX).join("").trim()
 }
 
 // The entry's saved looks, cleaned: valid names, unique, at most 8.

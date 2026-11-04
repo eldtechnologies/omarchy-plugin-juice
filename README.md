@@ -88,7 +88,10 @@ The battery saver is on in every preset.
 
 On battery, Juice stops the two effects that run all the time: the turning
 border and the shimmer. The colours, glow and corners stay. Plug in and
-they come back. The panel says when it is active. Turn it off under
+they come back: the shimmer at once, the turning on new windows at once and
+on windows that were already open the way it does when Juice starts (one
+turn each time they get focus, continuous again after your next login).
+The panel says when it is active. Turn it off under
 **Motion and glow** if you want the full look on battery too. It needs
 UPower, which Omarchy runs; without it Juice behaves as if plugged in.
 
@@ -227,8 +230,10 @@ omarchy plugin remove com.eldtechnologies.juice     # off and removed
 ```
 
 Disabling keeps your settings (including your saved looks and plain
-apps): enabling again brings them back. Removing the plugin deletes them as
-well. To start over while keeping Juice installed, choose a preset (which
+apps): enabling again brings them back. Removing the plugin while it is
+enabled (or with `./uninstall.sh`) deletes them as well. If you disable
+first and then remove it, delete `~/.local/state/com.eldtechnologies.juice`
+yourself. To start over while keeping Juice installed, choose a preset (which
 clears the overrides) or delete
 `~/.local/state/com.eldtechnologies.juice/settings.json` while Juice is
 disabled.

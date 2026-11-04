@@ -7,7 +7,8 @@ the panel shows it from there.
 
 - Settings survive disable and enable. They are kept in
   `~/.local/state/com.eldtechnologies.juice/settings.json` and restored into
-  the new bar entry; `omarchy plugin remove` deletes them.
+  the new bar entry. Removing the plugin while enabled, or `uninstall.sh`,
+  deletes them.
 - Battery saver (on by default): no turning border or shimmer on battery.
 - Unfocused border: the gradient on unfocused windows at a chosen opacity
   (`inactiveBorder`; Max uses 30%, the other presets keep your theme's).
@@ -18,9 +19,18 @@ the panel shows it from there.
 - Notifications when Juice can't work (no Lua config, `hyprland.lua` not
   writable, Hyprland errors in `juice.lua`).
 
-Upgrading from 0.1.0: your settings are kept, and Juice marks its bar entry
-with `settingsVersion` the first time it starts. If you are on battery, the
-battery saver pauses turning and shimmer until you plug in.
+Upgrading from 0.1.0:
+
+- Your settings are kept. The first start marks Juice's bar entry with
+  `settingsVersion` and rewrites it once in clean form (values clamped,
+  overrides equal to the preset's dropped).
+- On battery, the battery saver pauses turning and shimmer until you plug
+  in. Turn it off in the panel to keep them.
+- The Max preset now also shows the gradient on unfocused borders, at 30%.
+  Set Unfocused border to 0 to keep your theme's.
+- A boolean stored as text (`"true"`, from `omarchy bar set` without
+  `--json`) was always ignored, and still is; it is now dropped from the
+  entry instead of being kept.
 
 ## 0.1.0 — 2026-10-11
 
