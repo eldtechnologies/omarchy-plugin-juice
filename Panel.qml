@@ -46,34 +46,44 @@ Panel {
   readonly property var paletteLabels: ({ aurora: "Aurora", sunset: "Sunset", ocean: "Ocean", prism: "Prism",
     mono: "Mono", custom: "Custom" })
 
-  // A palette's colours in the current theme, without the closing stop
-  // (custom without colours of its own: none).
+  // The theme palettes' colours (without the closing stop), computed only
+  // when the theme changes, not on every write; custom's follow its colours.
+  readonly property var themeStops: {
+    var colors = root.service ? root.service.palette : {}
+    var out = {}
+    var names = ["aurora", "sunset", "ocean", "prism", "mono"]
+    for (var i = 0; i < names.length; i++) {
+      var all = Juice.gradientStops(colors, names[i])
+      out[names[i]] = all.slice(0, all.length - 1)
+    }
+    return out
+  }
+  readonly property var customStops: root.resolved.customColors
+
   function paletteStops(name) {
-    if (name === "custom" && root.resolved.customColors.length === 0) return []
-    var all = Juice.gradientStops(root.service ? root.service.palette : {}, name, root.resolved.customColors)
-    return all.slice(0, all.length - 1)
+    return name === "custom" ? root.customStops : (root.themeStops[name] || [])
   }
 
-  // True when the theme's palettes are all close to one another.
+  // True when the theme's own palettes (aurora, sunset, ocean) all land in
+  // one narrow band of hue: then they look alike. Hue is a circle, so this
+  // is the shortest arc holding every coloured stop (greys and very pale
+  // colours carry no usable hue and are skipped).
   readonly property bool palettesAlike: {
-    var names = ["aurora", "sunset", "ocean"]
     var hues = []
+    var names = ["aurora", "sunset", "ocean"]
     for (var i = 0; i < names.length; i++) {
-      var stops = paletteStops(names[i])
-      var sum = 0
-      var n = 0
+      var stops = root.themeStops[names[i]] || []
       for (var j = 0; j < stops.length; j++) {
         var c = Qt.color("#" + stops[j])
-        // Greys have no hue (-1), and pale colours barely one.
-        if (c.hsvHue < 0 || c.hsvSaturation < 0.15) continue
-        sum += c.hsvHue
-        n++
+        if (c.hsvHue >= 0 && c.hsvSaturation >= 0.15) hues.push(c.hsvHue)
       }
-      if (n > 0) hues.push(sum / n)
     }
     if (hues.length < 2) return true
-    var spread = Math.max.apply(null, hues) - Math.min.apply(null, hues)
-    return spread < 0.08
+    hues.sort(function(a, b) { return a - b })
+    // The arc is the circle minus the largest gap between neighbours.
+    var gap = hues[0] + 1 - hues[hues.length - 1]
+    for (var k = 1; k < hues.length; k++) gap = Math.max(gap, hues[k] - hues[k - 1])
+    return 1 - gap < 0.1
   }
 
   // Custom starts from the colours in use, so choosing it changes nothing
@@ -113,7 +123,7 @@ Panel {
   onServiceSavingChanged: {
     if (root.serviceSaving) {
       root.justSaved = false
-    } else {
+    } else if (!(root.service && root.service.saveFailed)) {
       root.justSaved = true
       savedTimer.restart()
     }
@@ -361,6 +371,14 @@ Panel {
 
     function reset() { input.text = field.value }
     onValueChanged: if (!input.activeFocus) field.reset()
+    // Hidden (another palette chosen, panel closed): drop unfinished text
+    // and its error, so it isn't there when the field comes back.
+    onVisibleChanged: {
+      if (field.visible) return
+      liveTimer.stop()
+      field.invalid = false
+      field.reset()
+    }
 
     Text {
       visible: field.label !== ""
@@ -787,7 +805,8 @@ Panel {
           visible: root.pluginVersion !== "" || text !== ""
           horizontalAlignment: Text.AlignRight
           textFormat: Text.PlainText
-          text: (root.service && root.service.saving ? "saving…" : root.justSaved ? "saved" : "")
+          text: (root.service && root.service.saveFailed ? "not saved, retrying…"
+              : root.service && root.service.saving ? "saving…" : root.justSaved ? "saved" : "")
             + (root.pluginVersion !== "" ? "   " + root.pluginVersion : "")
           color: root.dim
           font.family: root.fontFamily

@@ -11,12 +11,12 @@ import "qml/Juice.js" as Juice
 // and keeps the one-line hook in hyprland.lua (both through bin/juice-hook).
 // Disabling or removing the plugin deletes both again.
 //
-// One rule for reloads: after every change the service makes (writing
-// juice.lua, adding the hook), it reloads Hyprland itself. Hyprland's own
-// autoreload may reload as well; one redundant reload per settings or theme
-// change buys not depending on its watcher (off when misc:disable_autoreload
-// is set, blind to a file that was missing at its last load, and tied to
-// inodes an editor's rename can swap).
+// Reloads: a settings change is shown at once over `/eval` (liveLua, no
+// reload: a reload stalls the compositor and restarts every animation), and
+// juice.lua is written once changes settle. Hyprland's own autoreload then
+// loads it. Juice reloads itself only when autoreload is off
+// (misc:disable_autoreload), or when no reload follows a write within
+// 700 ms (the watcher is blind to a file that was missing at its last load).
 //
 // While a window is focused it also "shimmers" the border: every second it
 // sends the next step of a slow colour flow to Hyprland's request socket
@@ -182,13 +182,40 @@ Item {
       regenTimer.restart()
       return
     }
+    root.liveRetries = 0
     liveTimer.restart()
     settleTimer.restart()
   }
 
   // True while a change is shown but not yet in juice.lua.
-  readonly property bool saving: settleTimer.running || writeProcess.running || hookProcess.running
-    || regenTimer.running
+  // Only the save itself: not the routine re-check after every reload.
+  readonly property bool saving: settleTimer.running || writeProcess.running || writeAgain
+  readonly property bool saveFailed: writeBlocked
+
+  // misc:disable_autoreload, read at startup. Until known, Juice reloads
+  // itself after a write, as if autoreload were off.
+  property bool autoreload: false
+  property bool reloadDuringWrite: false
+  property int liveRetries: 0
+  property bool liveReplyLogged: false
+
+  Process {
+    id: autoreloadProcess
+    running: true
+    command: ["hyprctl", "getoption", "misc:disable_autoreload", "-j"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var option = JSON.parse(text)
+          var off = option.bool !== undefined ? option.bool : option.int
+          root.autoreload = off === false || off === 0
+        } catch (e) {
+          root.autoreload = false
+        }
+      }
+    }
+  }
 
   property string pendingLiveLua: ""
   property bool liveApplied: false
@@ -219,14 +246,26 @@ Item {
     if (!socket || socket !== root.liveSocket) return
     root.liveSocket = null
     socket.connected = false
+    var written = socket.written
     socket.destroy()
     liveWatchdog.stop()
+    if (written) {
+      root.liveRetries = 0
+    } else if (root.pendingLiveLua === "" && root.liveRetries < 3) {
+      // Never reached Hyprland (turning shimmer off depends on it): try
+      // again shortly, not at once (a refused connect fails synchronously).
+      root.liveRetries++
+      liveTimer.restart()
+      return
+    }
     root.sendPendingLive()
   }
 
   Timer {
     id: liveTimer
     interval: 30
+    // Also the retry of a chunk that never reached Hyprland: always the
+    // current look, never a stale one.
     onTriggered: root.sendLive()
   }
 
@@ -251,7 +290,9 @@ Item {
       parser: SplitParser {
         splitMarker: ""
         onRead: function(data) {
-          if (data.trim() !== "ok") console.warn("juice: Hyprland rejected a live change: " + data)
+          if (data.trim() === "ok" || root.liveReplyLogged) return
+          root.liveReplyLogged = true
+          console.warn("juice: Hyprland rejected a live change (logged once): " + data)
         }
       }
       onError: function(error) {
@@ -276,6 +317,13 @@ Item {
   property bool awaitingReload: false
 
   function expectReload() {
+    if (!root.autoreload) {
+      root.requestReload()
+      return
+    }
+    // A reload while the write ran is the watcher's (autoreload is on; one
+    // from before the rename is followed by the watcher's own).
+    if (root.reloadDuringWrite) return
     root.awaitingReload = true
     reloadFallbackTimer.restart()
   }
@@ -359,6 +407,7 @@ Item {
     }
     var command = hookCommand(["write", root.juiceLuaPath, text])
     if (!command) return
+    root.reloadDuringWrite = false
     writeProcess.command = command
     writeProcess.running = true
   }
@@ -432,6 +481,7 @@ Item {
       shimmerApplied = false
       pendingShimmerLua = ""
       shimmerPhase = 0
+      liveRetries = 0
       liveTimer.restart()
     } else {
       clearShimmer()
@@ -747,6 +797,7 @@ Item {
     target: Hyprland
     function onRawEvent(event) {
       if (!event || event.name !== "configreloaded") return
+      if (writeProcess.running) root.reloadDuringWrite = true
       if (root.awaitingReload) {
         root.awaitingReload = false
         reloadFallbackTimer.stop()
@@ -755,7 +806,12 @@ Item {
       root.liveApplied = root.liveSocket !== null
       root.sentShimmerLua = ""
       if (!configErrorsProcess.running) configErrorsProcess.running = true
-      if (root.settings) regenTimer.restart()
+      if (!root.settings) return
+      // A change is waiting to be written: the reload just put Hyprland back
+      // to the file, so show the change again and let the settle write it
+      // (writing now would restart the cycle mid-drag).
+      if (settleTimer.running) liveTimer.restart()
+      else regenTimer.restart()
     }
   }
 

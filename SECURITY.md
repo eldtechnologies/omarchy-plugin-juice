@@ -42,8 +42,10 @@ the source before installing. In short, this plugin:
   are shown only as plain text in the panel. The saved settings file is
   validated the same way as shell.json when it is restored. The tests feed
   all of this hostile input to check it;
-- sends Hyprland its shimmer steps over Hyprland's own local request socket
-  (`$XDG_RUNTIME_DIR/hypr/…/.socket.sock`), built the same way;
+- sends Hyprland its shimmer steps, and each settings change (the same
+  generated Lua as `juice.lua`, without window rules), over Hyprland's own
+  local request socket (`$XDG_RUNTIME_DIR/hypr/…/.socket.sock`) as `/eval`,
+  built the same way;
 - runs `hyprctl`, `sh`, `jq` and `notify-send` with argument lists, never a
   shell command built from values;
 - reads its settings from the shell's bar configuration, its saved copy, the current

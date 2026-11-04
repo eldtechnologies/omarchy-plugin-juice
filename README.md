@@ -206,7 +206,9 @@ the whole class.
 - A change in the panel is sent to Hyprland at once (the same `hyprctl
   eval` route the shimmer uses), so it shows without a reload. `juice.lua`
   is written once you pause for a second, and Hyprland's own autoreload
-  loads it; Juice reloads itself only if that doesn't happen.
+  loads it; Juice reloads itself only if that doesn't happen (or when
+  `misc:disable_autoreload` is set). Turning glow, dimming or a window
+  motion off shows once it is saved, a second or so later.
 - Plain apps are one Hyprland window rule that gives those windows a solid
   border in the gradient's first colour and no shadow.
 - Your settings are also copied to
