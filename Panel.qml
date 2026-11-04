@@ -39,6 +39,50 @@ Panel {
       root.resolved.customColors)
     return all.slice(0, all.length - 1)
   }
+  readonly property var paletteNames: ["aurora", "sunset", "ocean", "mono", "custom"]
+  readonly property var paletteLabels: ({ aurora: "Aurora", sunset: "Sunset", ocean: "Ocean", mono: "Mono", custom: "Custom" })
+
+  // A palette's colours in the current theme, without the closing stop
+  // (custom without colours of its own: none).
+  function paletteStops(name) {
+    if (name === "custom" && root.resolved.customColors.length === 0) return []
+    var all = Juice.gradientStops(root.service ? root.service.palette : {}, name, root.resolved.customColors)
+    return all.slice(0, all.length - 1)
+  }
+
+  // True when the theme's palettes are all close to one another.
+  readonly property bool palettesAlike: {
+    var names = ["aurora", "sunset", "ocean"]
+    var hues = []
+    for (var i = 0; i < names.length; i++) {
+      var stops = paletteStops(names[i])
+      var sum = 0
+      var n = 0
+      for (var j = 0; j < stops.length; j++) {
+        var c = Qt.color("#" + stops[j])
+        // Greys have no hue (-1), and pale colours barely one.
+        if (c.hsvHue < 0 || c.hsvSaturation < 0.15) continue
+        sum += c.hsvHue
+        n++
+      }
+      if (n > 0) hues.push(sum / n)
+    }
+    if (hues.length < 2) return true
+    var spread = Math.max.apply(null, hues) - Math.min.apply(null, hues)
+    return spread < 0.08
+  }
+
+  // Custom starts from the colours in use, so choosing it changes nothing
+  // until you edit them (instead of silently falling back to Aurora).
+  function choosePalette(name) {
+    var base = root.pendingSettings || root.entry
+    commitTimer.stop()
+    root.pendingSettings = null
+    if (name === "custom" && root.resolved.customColors.length === 0)
+      base = Juice.withSetting(base, "customColors", root.stops.map(function(hex) { return "#" + hex }).join(" "))
+    root.write(Juice.withSetting(base, "palette", name))
+  }
+
   // The focused app (the panel itself is a layer, not a window), offered as
   // a plain app.
   readonly property string focusedApp: ToplevelManager.activeToplevel
@@ -284,7 +328,16 @@ Panel {
     property string value: ""
     property var commit: null
     property bool invalid: false
+    // Live: a valid value applies shortly after you stop typing (an invalid
+    // one waits for Enter, so half-typed text isn't flagged).
+    property bool live: false
     spacing: Style.space(4)
+
+    Timer {
+      id: liveTimer
+      interval: 350
+      onTriggered: if (field.commit && input.text !== field.value) field.commit(input.text)
+    }
 
     function reset() { input.text = field.value }
     onValueChanged: if (!input.activeFocus) field.reset()
@@ -305,8 +358,12 @@ Panel {
       font.family: root.fontFamily
       placeholderText: field.placeholder
       Component.onCompleted: text = field.value
-      onTextEdited: field.invalid = false
+      onTextEdited: {
+        field.invalid = false
+        if (field.live) liveTimer.restart()
+      }
       onEditingFinished: {
+        liveTimer.stop()
         if (input.text === field.value) return
         field.invalid = field.commit ? !field.commit(input.text) : false
         if (!field.invalid) Qt.callLater(field.reset)
@@ -483,37 +540,115 @@ Panel {
             step: 5
           }
         }
-        SettingChoice {
+        // Each choice shows its own colours in the current theme: some
+        // themes use the same hue for every slot, and then the palettes
+        // look alike, which is worth seeing before clicking.
+        Column {
           width: parent.width
-          label: "Colours"
-          key: "palette"
-          options: [
-            { value: "aurora", label: "Aurora" },
-            { value: "sunset", label: "Sunset" },
-            { value: "ocean", label: "Ocean" },
-            { value: "mono", label: "Mono" },
-            { value: "custom", label: "Custom" }
-          ]
-        }
-        Row {
           spacing: Style.space(4)
-          Repeater {
-            model: root.stops
-            Rectangle {
-              required property var modelData
-              width: Style.space(28)
-              height: Style.space(10)
-              radius: height / 2
-              color: "#" + modelData
+
+          Text {
+            textFormat: Text.PlainText
+            text: "Colours"
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+          }
+
+          Row {
+            id: paletteRow
+            width: parent.width
+            spacing: Style.space(6)
+
+            Repeater {
+              model: root.paletteNames
+              Item {
+                id: chip
+                required property string modelData
+                readonly property bool chosen: root.resolved.palette === modelData
+                readonly property var chipStops: root.paletteStops(modelData)
+                width: (paletteRow.width - paletteRow.spacing * (root.paletteNames.length - 1)) / root.paletteNames.length
+                height: chipColumn.implicitHeight + Style.space(12)
+
+                Rectangle {
+                  anchors.fill: parent
+                  radius: Style.cornerRadius
+                  color: chip.chosen ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12) : "transparent"
+                  border.width: chip.chosen ? 2 : 1
+                  border.color: chip.chosen || chipHover.hovered ? root.foreground : root.dim
+                }
+
+                Column {
+                  id: chipColumn
+                  anchors.centerIn: parent
+                  width: parent.width - Style.space(14)
+                  spacing: Style.space(5)
+
+                  Row {
+                    id: chipSwatches
+                    width: parent.width
+                    height: Style.space(10)
+                    spacing: Style.space(2)
+                    Repeater {
+                      model: chip.chipStops
+                      Rectangle {
+                        required property var modelData
+                        width: (chipSwatches.width - chipSwatches.spacing * (chip.chipStops.length - 1)) / chip.chipStops.length
+                        height: chipSwatches.height
+                        radius: height / 2
+                        color: "#" + modelData
+                      }
+                    }
+                    Text {
+                      visible: chip.chipStops.length === 0
+                      width: parent.width
+                      horizontalAlignment: Text.AlignHCenter
+                      textFormat: Text.PlainText
+                      text: "your own"
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+                  }
+
+                  Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    text: root.paletteLabels[chip.modelData]
+                    color: root.foreground
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                    font.bold: chip.chosen
+                  }
+                }
+
+                HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: root.choosePalette(chip.modelData) }
+              }
             }
           }
+
+          Text {
+            width: parent.width
+            visible: root.palettesAlike
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            text: "This theme uses much the same colours for every palette. Try Custom for a different look."
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
         }
+
         SettingText {
           width: parent.width
           visible: root.resolved.palette === "custom"
+          live: true
           placeholder: "#ff5f6d #ffc371 #47cacc"
           value: root.resolved.customColors.map(function(hex) { return "#" + hex }).join(" ")
-          hint: "2 to 5 colours as #rrggbb, separated by spaces."
+          hint: "2 to 5 colours as #rrggbb, separated by spaces. Applies as you type."
           errorText: "Use 2 to 5 colours written as #rrggbb, separated by spaces."
           commit: function(text) { return root.setText("customColors", text) }
         }
@@ -582,7 +717,7 @@ Panel {
           width: parent.width
           placeholder: "steam_app_570, mpv"
           value: root.resolved.plainApps.join(", ")
-          hint: "Window classes that get a plain border and no glow (games, video). "
+          hint: "Window classes that get a plain border and no glow (games, video). Press Enter to apply. "
             + "hyprctl activewindow shows a window's class."
           errorText: "Use window class names (letters, digits, space . _ + -), separated by commas, up to "
             + Juice.PLAIN_APPS_MAX + "."
