@@ -42,8 +42,9 @@ Panel {
       root.resolved.customColors)
     return all.slice(0, all.length - 1)
   }
-  readonly property var paletteNames: ["aurora", "sunset", "ocean", "mono", "custom"]
-  readonly property var paletteLabels: ({ aurora: "Aurora", sunset: "Sunset", ocean: "Ocean", mono: "Mono", custom: "Custom" })
+  readonly property var paletteNames: ["aurora", "sunset", "ocean", "prism", "mono", "custom"]
+  readonly property var paletteLabels: ({ aurora: "Aurora", sunset: "Sunset", ocean: "Ocean", prism: "Prism",
+    mono: "Mono", custom: "Custom" })
 
   // A palette's colours in the current theme, without the closing stop
   // (custom without colours of its own: none).
@@ -654,7 +655,7 @@ Panel {
             visible: root.palettesAlike
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: "This theme uses much the same colours for every palette. Try Custom for a different look."
+            text: "This theme uses much the same colours for every palette. Try Prism or Custom for more colour."
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption

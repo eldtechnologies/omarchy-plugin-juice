@@ -13,6 +13,8 @@ the panel shows it from there.
 - Unfocused border: the gradient on unfocused windows at a chosen opacity
   (`inactiveBorder`; Max uses 30%, the other presets keep your theme's).
 - Custom colours: a `custom` palette of 2 to 5 colours of your own.
+- Prism: a palette that turns your theme's accent 120 and 240 degrees round
+  the colour wheel, so single-hue themes get colour too.
 - Plain apps: window classes that get a plain border and no glow.
 - My looks: save the current look under a name, apply or delete it later.
 - Changes in the panel show at once (sent to Hyprland directly) and are

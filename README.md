@@ -60,7 +60,9 @@ Click the sparkle in the bar. Every change applies as you make it.
   says CUSTOM; **reset** goes back to the preset.
 - **Border:** thickness, rounding, how strongly unfocused windows show the
   gradient, and colours: Aurora, Sunset, Ocean and Mono come from your
-  theme, and **Custom** takes 2 to 5 colours of your own (`#rrggbb`,
+  theme's colours, **Prism** spreads your theme's accent round the colour
+  wheel (for variety in themes that use one hue for everything), and
+  **Custom** takes 2 to 5 colours of your own (`#rrggbb`,
   separated by spaces). The swatches show the colours in use.
 - **Motion and glow:** rotation and how long one turn takes, shimmer (the
   colours flowing along the border) and how long one loop takes, the
@@ -140,7 +142,7 @@ Anything you don't set comes from the preset.
 | `borderSize` | 1 to 8 | Border thickness in pixels |
 | `rounding` | 0 to 20 | Corner radius |
 | `roundingPower` | 2 to 10 | Corner shape: 2 is a circle, higher is squarer |
-| `palette` | `aurora`, `sunset`, `ocean`, `mono`, `custom` | Which colours make the gradient |
+| `palette` | `aurora`, `sunset`, `ocean`, `prism`, `mono`, `custom` | Which colours make the gradient |
 | `customColors` | 2 to 5 `#rrggbb` | Your colours for `custom` (Aurora until set) |
 | `angle` | 0 to 359 | Gradient angle in degrees |
 | `rotate` | true / false | Turn the gradient around the window |

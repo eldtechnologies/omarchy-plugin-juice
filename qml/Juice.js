@@ -16,6 +16,9 @@ var PALETTES = {
   sunset: [["red", "bright_red"], ["orange", "bright_yellow"], ["yellow"], ["red", "bright_red"]],
   ocean: [["blue", "bright_blue"], ["cyan", "bright_cyan"], ["green", "bright_green"], ["blue", "bright_blue"]],
   mono: [["accent"], ["light_foreground", "foreground"], ["accent"]],
+  // The theme's accent spread round the colour wheel: variety even in a
+  // theme that uses one hue for every colour name.
+  prism: null,
   // Your own colours (customColors); falls back to aurora without them.
   custom: null
 }
@@ -494,6 +497,45 @@ function rgba(hex, alpha) {
   return "rgba(" + hex + _hex2(alpha * 255) + ")"
 }
 
+function _hsv(hex) {
+  var r = parseInt(hex.substr(0, 2), 16) / 255
+  var g = parseInt(hex.substr(2, 2), 16) / 255
+  var b = parseInt(hex.substr(4, 2), 16) / 255
+  var max = Math.max(r, g, b)
+  var d = max - Math.min(r, g, b)
+  var h = 0
+  if (d > 0) {
+    if (max === r) h = ((g - b) / d) % 6
+    else if (max === g) h = (b - r) / d + 2
+    else h = (r - g) / d + 4
+  }
+  return { h: (h * 60 + 360) % 360, s: max === 0 ? 0 : d / max, v: max }
+}
+
+function _fromHsv(h, s, v) {
+  var c = v * s
+  var x = c * (1 - Math.abs((h / 60) % 2 - 1))
+  var m = v - c
+  var rgb = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x]
+    : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x]
+  return _hex2((rgb[0] + m) * 255) + _hex2((rgb[1] + m) * 255) + _hex2((rgb[2] + m) * 255)
+}
+
+// Prism: the accent, then the same colour turned 120 and 240 degrees round
+// the wheel, at the accent's brightness. A near-grey accent gets enough
+// colour to have a hue to turn, and a very dark one enough light to show.
+var PRISM_STEPS = [0, 120, 240]
+function prismStops(accent) {
+  if (!/^[0-9a-f]{6}$/.test(accent)) accent = FALLBACK_ACCENT
+  var c = _hsv(accent)
+  var sat = Math.max(c.s, 0.45)
+  var val = Math.max(c.v, 0.55)
+  var out = []
+  for (var i = 0; i < PRISM_STEPS.length; i++)
+    out.push(i === 0 && c.s >= 0.45 && c.v >= 0.55 ? accent : _fromHsv((c.h + PRISM_STEPS[i]) % 360, sat, val))
+  return out
+}
+
 // The gradient's colours, as a closed loop (last = first). customColors
 // (validated by parseCustomColors) are used for the custom palette.
 function gradientStops(colors, paletteName, customColors) {
@@ -503,6 +545,10 @@ function gradientStops(colors, paletteName, customColors) {
     paletteName = "aurora"
   }
   var accent = _has(colors, "accent") ? colors.accent : FALLBACK_ACCENT
+  if (paletteName === "prism") {
+    var prism = prismStops(accent)
+    return prism.concat([prism[0]])
+  }
   var spec = PALETTES[_has(PALETTES, paletteName) && PALETTES[paletteName] ? paletteName : "aurora"]
   var stops = []
   for (var i = 0; i < spec.length; i++) {

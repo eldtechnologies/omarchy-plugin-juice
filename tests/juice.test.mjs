@@ -463,3 +463,31 @@ test("liveLua is one valid chunk with the same look, minus window rules", () => 
   assert.match(runLua(J.liveLua(colors, { glow: false })), /animation\{enabled=false,leaf=shadowangle\}/)
   assert.doesNotMatch(J.liveLua(colors, {}), /enabled = false/, "nothing turned off for the full look")
 })
+
+test("prism spreads the accent round the colour wheel, in any theme", () => {
+  const hue = (hex) => {
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.substr(i, 2), 16) / 255)
+    const max = Math.max(r, g, b), d = max - Math.min(r, g, b)
+    if (d === 0) return null
+    const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+    return (h * 60 + 360) % 360
+  }
+  for (const accent of ["7aa2f7", "8bc9eb", "ff0000", "808080", "000000", "ffffff"]) {
+    const stops = J.gradientStops({ accent }, "prism")
+    assert.equal(stops.length, 4, accent)
+    assert.equal(stops[0], stops[3], `${accent}: closed loop`)
+    for (const hex of stops) assert.match(hex, /^[0-9a-f]{6}$/)
+    const hues = stops.slice(0, 3).map(hue)
+    assert.ok(hues.every((h) => h !== null), `${accent}: every stop has a hue`)
+    for (let i = 1; i < 3; i++) {
+      const gap = (hues[i] - hues[0] + 360) % 360
+      assert.ok(Math.abs(gap - 120 * i) <= 3, `${accent}: stop ${i} is ${gap} degrees round`)
+    }
+  }
+  assert.equal(J.gradientStops({ accent: "7aa2f7" }, "prism")[0], "7aa2f7", "a colourful accent is kept as is")
+  assert.deepEqual(J.gradientStops({ accent: "zz" }, "prism"), J.gradientStops({}, "prism"), "bad accent: the fallback's")
+  const lua = J.generate(J.parseColors(tokyoNight), { palette: "prism" })
+  assert.equal(luacOk(lua), "")
+  assert.match(lua, /"rgba\(7aa2f7ff\)", "rgba\(f77aa2ff\)", "rgba\(a2f77aff\)", "rgba\(7aa2f7ff\)"/)
+  assert.equal(luacOk(J.shimmerLua(J.parseColors(tokyoNight), { palette: "prism" }, 0.4)), "")
+})
