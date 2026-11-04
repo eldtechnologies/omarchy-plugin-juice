@@ -25,10 +25,13 @@ Panel {
   property Item anchorItem: null
   property var hostWidget: null
 
-  // What the service runs on: right after an enable that is the restored
-  // settings (already marked), which the bar entry only gets a moment
-  // later. Editing from it means an early change isn't undone by the restore.
-  readonly property var entry: root.service && root.service.settings ? root.service.settings : root.settings
+  // The bar's entry, which updates the moment the panel writes it. Only
+  // right after an enable, while that entry is still unmarked, the
+  // service's restored settings are used instead, so an early change isn't
+  // undone by the restore. (Not always the service's: its copy arrives
+  // later, and a slider edited from it snapped back to the old value.)
+  readonly property var entry: root.settings && root.settings.settingsVersion !== Juice.SETTINGS_VERSION
+    && root.service && root.service.settings ? root.service.settings : root.settings
   readonly property var resolved: Juice.resolveSettings(root.entry)
   readonly property bool custom: Juice.isCustom(root.entry)
   readonly property var myLooks: Juice.userPresets(root.entry)
