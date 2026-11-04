@@ -1,0 +1,44 @@
+name: Bug report
+description: Something in Juice doesn't work as described
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: input
+    id: hyprland
+    attributes:
+      label: Hyprland version
+      description: The first line of `hyprctl version`
+    validations:
+      required: true
+  - type: input
+    id: omarchy
+    attributes:
+      label: Omarchy version
+      description: "`cat /usr/share/omarchy/version`"
+    validations:
+      required: true
+  - type: input
+    id: juice
+    attributes:
+      label: Juice version
+      description: Shown in the lower right corner of the panel
+  - type: textarea
+    id: errors
+    attributes:
+      label: Config errors and log
+      description: |
+        Output of `hyprctl configerrors`, and the `juice:` lines from the shell log
+        (`grep juice: /run/user/$UID/quickshell/by-id/*/log.log`).
+      render: text
+  - type: textarea
+    id: settings
+    attributes:
+      label: Your Juice settings
+      description: "`cat ~/.local/state/com.eldtechnologies.juice/settings.json`"
+      render: json

@@ -16,5 +16,7 @@ if [[ -L $plugin_dir ]]; then rm "$plugin_dir"; else rm -rf "$plugin_dir"; fi
 omarchy-shell shell rescanPlugins 2>/dev/null || true
 
 sh "$source_dir/bin/juice-hook" purge "$HOME/.config/hypr/juice.lua" "$HOME/.config/hypr/hyprland.lua"
+# Removed, not just disabled: the settings kept for the next enable go too.
+rm -rf "$HOME/.local/state/$plugin_id"
 
 echo "Removed. Hyprland is back to your own look."

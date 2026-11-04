@@ -43,6 +43,7 @@ const harness = scratchFile("harness.lua", `
     config = function(t) calls[#calls + 1] = "config" .. dump(t) end,
     animation = function(t) calls[#calls + 1] = "animation" .. dump(t) end,
     curve = function(name, t) calls[#calls + 1] = "curve:" .. name end,
+    window_rule = function(t) calls[#calls + 1] = "window_rule" .. dump(t) end,
   }
   dofile(arg[1])
   for _, c in ipairs(calls) do print(c) end
@@ -116,7 +117,7 @@ test("Tokyo Night resolves to the same gradient as before", () => {
 })
 
 test("resolveSettings fills from the preset and clamps", () => {
-  assert.deepEqual(J.resolveSettings(null), { preset: "juicy", ...J.PRESETS.juicy })
+  assert.deepEqual(J.resolveSettings(null), { preset: "juicy", ...J.PRESETS.juicy, customColors: [], plainApps: [] })
   const s = J.resolveSettings({ preset: "max", borderSize: 99, rounding: -4, rotateSeconds: "7.6", glow: "yes" })
   assert.equal(s.preset, "max")
   assert.equal(s.borderSize, 8)
@@ -207,7 +208,8 @@ test("missing palette keys fall back to accent, missing accent to a fixed colour
 test("hostile settings and colours never reach the Lua", () => {
   const hostile = "\"]] os.execute('touch /tmp/pwned') --[[\n"
   const settings = {}
-  for (const key of ["preset", "palette", "windowMotion", "workspaceMotion", ...Object.keys(J.RANGES), "glow", "rotate"])
+  for (const key of ["preset", "palette", "windowMotion", "workspaceMotion", ...Object.keys(J.RANGES), ...J.BOOL_KEYS,
+    "customColors", "plainApps"])
     settings[key] = hostile
   const lua = J.generate({ accent: hostile, magenta: "zz" }, settings)
   assert.equal(lua, J.generate({}, {}))
@@ -221,7 +223,9 @@ test("hostile settings and colours never reach the Lua", () => {
 
 test("every palette is a closed loop, so shimmer has no seam", () => {
   for (const [name, spec] of Object.entries(J.PALETTES))
-    assert.deepEqual(spec[0], spec[spec.length - 1], name)
+    if (spec) assert.deepEqual(spec[0], spec[spec.length - 1], name)
+  const custom = J.gradientStops({}, "custom", ["112233", "445566"])
+  assert.deepEqual(custom, ["112233", "445566", "112233"], "custom colours are closed into a loop")
 })
 
 test("shimmerStops starts and ends at the base gradient and blends in between", () => {
@@ -310,4 +314,99 @@ test("every generated value is inside Hyprland's limits, for presets and extreme
       }
     }
   }
+})
+
+test("custom colours: 2 to 5 valid #rrggbb, all or nothing", () => {
+  assert.deepEqual(J.parseCustomColors("#FF5F6D #ffc371,47cacc"), ["ff5f6d", "ffc371", "47cacc"])
+  assert.deepEqual(J.parseCustomColors(["#112233", "445566"]), ["112233", "445566"])
+  for (const bad of ["#112233", "#112233 #44556", "#112233 red", "#1 #2", "#112233 #112233 #112233 #112233 #112233 #112233",
+    ["#112233", 5], null, 7, {}, "#112233\");os.exit(\"#445566"])
+    assert.equal(J.parseCustomColors(bad), null, JSON.stringify(bad))
+  const colors = J.parseColors(tokyoNight)
+  assert.deepEqual(J.gradientStops(colors, "custom", []), J.gradientStops(colors, "aurora"), "no custom colours: aurora")
+  const lua = J.generate(colors, { palette: "custom", customColors: "#ff5f6d #47cacc" })
+  assert.match(lua, /"rgba\(ff5f6dff\)", "rgba\(47caccff\)", "rgba\(ff5f6dff\)"/)
+  assert.equal(J.withSetting({}, "customColors", "#ABCDEF #123456").customColors.join(), "#abcdef,#123456")
+  assert.equal(J.withSetting({}, "customColors", "junk").customColors, undefined, "invalid: refused")
+  for (const phase of [0, 0.4])
+    assert.equal(luacOk(J.shimmerLua(colors, { palette: "custom", customColors: ["#ff0000", "#00ff00", "#0000ff"] }, phase)), "")
+})
+
+test("plain apps: class names only, escaped for Hyprland's regex", () => {
+  assert.deepEqual(J.parsePlainApps("mpv, org.gnome.Nautilus,\nsteam_app_570, mpv"), ["mpv", "org.gnome.Nautilus", "steam_app_570"])
+  assert.deepEqual(J.parsePlainApps(""), [])
+  for (const bad of ["mpv; rm", "a\"b", "a\\b", "a)|.*(", "x]]", ["ok", 3], "é", "a".repeat(65), 5,
+    Array.from({ length: 21 }, (_, i) => `app${i}`)])
+    assert.equal(J.parsePlainApps(bad), null, JSON.stringify(bad))
+  const lua = J.generate(J.parseColors(tokyoNight), { plainApps: ["org.gnome.Nautilus", "c++app", "Steam Game"] })
+  assert.equal(luacOk(lua), "")
+  const out = runLua(lua)
+  assert.match(out, /window_rule\{border_color=rgba\(7aa2f7ff\),match=\{class=\^\(org\\\.gnome\\\.Nautilus\|c\\\+\\\+app\|Steam Game\)\$\},no_shadow=true\}/)
+  assert.doesNotMatch(J.generate({}, {}), /window_rule/, "none: no rule")
+  assert.equal(J.withSetting({ plainApps: ["mpv"] }, "plainApps", "").plainApps, undefined, "emptied: key gone")
+  assert.deepEqual(J.withSetting({ plainApps: ["mpv"] }, "plainApps", "bad;name").plainApps, ["mpv"], "invalid: unchanged")
+})
+
+test("unfocused border: the gradient at the chosen opacity, or Omarchy's own at 0", () => {
+  const colors = J.parseColors(tokyoNight)
+  assert.doesNotMatch(J.generate(colors, {}), /inactive_border|border_inactive/)
+  const out = runLua(J.generate(colors, { inactiveBorder: 40 }))
+  assert.match(out, /inactive_border=\{angle=45,colors=\{1=rgba\(7aa2f766\)/)
+  assert.match(out, /border_inactive=\{angle=45,colors=\{1=rgba\(7aa2f766\)/)
+  assert.equal(J.resolveSettings({ preset: "max" }).inactiveBorder, 30)
+  assert.equal(J.resolveSettings({ inactiveBorder: 400 }).inactiveBorder, 100)
+})
+
+test("battery saver drops only the motion that runs all the time", () => {
+  const s = J.resolveSettings({ preset: "max" })
+  assert.equal(s.batterySaver, true)
+  const saved = J.onBatterySettings(s)
+  assert.equal(saved.rotate, false)
+  assert.equal(saved.shimmer, false)
+  assert.equal(saved.glow, true)
+  assert.equal(saved.windowMotion, "popin")
+  assert.equal(s.rotate, true, "the original is untouched")
+  assert.doesNotMatch(J.generate({}, saved), /borderangle|shadowangle/)
+  assert.equal(J.resolveSettings({ batterySaver: "no" }).batterySaver, true, "non-boolean falls back")
+})
+
+test("my looks: save, match, apply, delete", () => {
+  let entry = { preset: "max", borderSize: 6, palette: "custom", customColors: ["#112233", "#445566"], showIcon: false }
+  entry = J.withUserPreset(entry, "  Night\n  mode ")
+  assert.deepEqual(J.userPresets(entry), [{ name: "Night mode", look: {
+    preset: "max", borderSize: 6, palette: "custom", customColors: ["#112233", "#445566"] } }])
+  assert.equal(J.currentUserPreset(entry), "Night mode")
+
+  let other = J.withPreset(entry, "subtle")
+  assert.equal(J.currentUserPreset(other), "")
+  assert.equal(other.showIcon, false, "showIcon is not part of a look")
+  other = J.withUserPresetApplied(other, "Night mode")
+  assert.equal(J.currentUserPreset(other), "Night mode")
+  assert.equal(J.resolveSettings(other).borderSize, 6)
+  assert.deepEqual(J.resolveSettings(other).customColors, ["112233", "445566"])
+
+  assert.equal(J.withUserPreset(entry, "night MODE").userPresets.length, 1, "same name (any case) replaces")
+  assert.equal(J.withUserPreset(entry, "   ").userPresets.length, 1, "empty name: unchanged")
+  assert.equal(J.withoutUserPreset(entry, "Night mode").userPresets, undefined)
+
+  let full = {}
+  for (let i = 0; i < J.USER_PRESETS_MAX; i++) full = J.withUserPreset(full, `look ${i}`)
+  assert.equal(J.withUserPreset(full, "one more").userPresets.length, J.USER_PRESETS_MAX, "full: refused")
+  assert.equal(J.userPresets({ userPresets: [{ name: "x".repeat(99), look: {} }] })[0].name.length, 24)
+  assert.deepEqual(J.userPresets({ userPresets: [null, 5, { name: 3 }, { name: "ok", look: { borderSize: "__proto__", palette: "x" } }] }),
+    [{ name: "ok", look: { preset: "juicy" } }], "junk dropped, bad values cleaned")
+})
+
+test("saved settings survive disable/enable, cleaned, without showIcon", () => {
+  const entry = { id: J.PLUGIN_ID, preset: "max", rounding: 3, showIcon: false, plainApps: ["mpv"], settingsVersion: 1,
+    userPresets: [{ name: "a", look: { preset: "subtle" } }], future: "x" }
+  const saved = J.savedSettings(entry)
+  assert.deepEqual(saved, { preset: "max", rounding: 3, plainApps: ["mpv"], userPresets: [{ name: "a", look: { preset: "subtle" } }] })
+  const restored = J.restoredEntry({ id: J.PLUGIN_ID, preset: "juicy", showIcon: true, glow: false }, saved)
+  assert.deepEqual(restored, { preset: "max", showIcon: true, rounding: 3, plainApps: ["mpv"],
+    userPresets: [{ name: "a", look: { preset: "subtle" } }], settingsVersion: J.SETTINGS_VERSION })
+  const hostile = J.restoredEntry({}, { preset: "evil", borderSize: "1; os.exit()", plainApps: "a\"b", palette: "custom",
+    customColors: "#zzzzzz #000000", userPresets: "nope", settingsVersion: 99 })
+  assert.deepEqual(hostile, { preset: "juicy", settingsVersion: J.SETTINGS_VERSION, palette: "custom" })
+  assert.equal(J.generate({}, hostile), J.generate({}, { palette: "aurora" }))
 })

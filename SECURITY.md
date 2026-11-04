@@ -27,19 +27,25 @@ the source before installing. In short, this plugin:
   next to it (the newest five kept) and short-lived temp files: a
   `.juice.lua.tmp.*` beside `juice.lua` for each atomic write (one left by a
   killed write is cleared by a later write once it is a minute old) and
-  `mktemp` files in `/tmp` while `hyprland.lua` is edited. It never touches
+  `mktemp` files in `/tmp` while `hyprland.lua` is edited. It also keeps a
+  copy of its settings in `~/.local/state/com.eldtechnologies.juice/settings.json`
+  (folder mode 700, file 600, written the same atomic way), deleted when
+  the plugin is removed. It never touches
   `/usr/share/omarchy`, the theme's files, or the rest of your Hyprland
   config;
 - generates Lua that Hyprland runs as configuration. Only clamped numbers,
-  `rgba()` colours rebuilt from parsed hex values, and names from a fixed
-  list ever reach it: no setting, theme value or file content is copied
-  into it as text. The tests feed it hostile settings and theme files to
-  check this;
+  `rgba()` colours rebuilt from parsed hex values, names from a fixed
+  list, and plain-app window classes restricted to `[A-Za-z0-9 ._+-]` (no
+  quote, backslash or bracket can pass) ever reach it: no other setting,
+  theme value or file content is copied into it as text. Saved look names
+  are shown only as plain text in the panel. The saved settings file is
+  validated the same way as shell.json when it is restored. The tests feed
+  all of this hostile input to check it;
 - sends Hyprland its shimmer steps over Hyprland's own local request socket
   (`$XDG_RUNTIME_DIR/hypr/…/.socket.sock`), built the same way;
 - runs `hyprctl`, `sh`, `jq` and `notify-send` with argument lists, never a
   shell command built from values;
-- reads its settings from the shell's bar configuration, the current
+- reads its settings from the shell's bar configuration, its saved copy, the current
   theme's `colors.toml`, and (when the service stops, to tell a disable from
   a shell restart) `~/.config/omarchy/shell.json` with `jq`, and treats all
   of them as untrusted input.

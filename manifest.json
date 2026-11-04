@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "com.eldtechnologies.juice",
   "name": "Juice",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "ELD Technologies",
   "license": "MIT",
-  "description": "Animated, theme-coloured window borders, rounded corners, a soft accent glow and nicer window motion. Pure Hyprland config: no compiled code goes into the compositor.",
+  "description": "Animated, theme-coloured window borders, rounded corners, a soft accent glow and nicer window motion, with a battery saver, plain apps and saved looks. Pure Hyprland config: no compiled code goes into the compositor.",
   "kinds": [
     "service",
     "bar-widget"

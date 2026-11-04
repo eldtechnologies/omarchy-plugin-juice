@@ -5,8 +5,10 @@
 #       exit 0: hook already present, 10: added, 11: no hyprland.lua, 1: error
 #   juice-hook remove <hyprland.lua>
 #   juice-hook write <juice.lua> <text>    (atomic: temp file in the same folder, then mv)
+#   juice-hook save <settings.json> <text>  (write, creating its folder, private)
 #   juice-hook purge <juice.lua> <hyprland.lua>
 #   juice-hook teardown <shell.json> <juice.lua> <hyprland.lua> <plugin-id> [delay]
+#                       [<settings.json> <plugin-dir>]
 #
 # The service reads this file into memory at startup and runs it with
 # `sh -c "<text>" juice-hook <command> ...`, so teardown still works after
@@ -111,9 +113,18 @@ do_write() {
   tmp=""
   trap 'rm -f "$tmp"' EXIT
   trap 'exit 1' HUP INT TERM
-  find "$dir" -maxdepth 1 -type f -name '.juice.lua.tmp.*' -mmin +1 -delete 2>/dev/null
-  tmp=$(mktemp "$dir/.juice.lua.tmp.XXXXXX") || return 1
-  printf '%s' "$2" > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$1"
+  base=$(basename "$1")
+  find "$dir" -maxdepth 1 -type f -name ".$base.tmp.*" -mmin +1 -delete 2>/dev/null
+  tmp=$(mktemp "$dir/.$base.tmp.XXXXXX") || return 1
+  printf '%s' "$2" > "$tmp" && chmod "${3:-644}" "$tmp" && mv -f "$tmp" "$1"
+}
+
+# The saved settings (kept across disable/enable): the same atomic write,
+# in a folder of their own that only the user can read.
+do_save() {
+  dir=$(dirname "$1")
+  [ -d "$dir" ] || mkdir -p -m 700 "$dir" || return 1
+  do_write "$1" "$2" 600
 }
 
 do_purge() {
@@ -139,6 +150,13 @@ do_teardown() {
   ' "$1" > /dev/null 2>&1
   [ $? -eq 1 ] || return 0
   do_purge "$2" "$3"
+  # Disabled keeps the saved settings for the next enable; removed (the
+  # plugin folder is gone) takes them too.
+  if [ -n "$6" ] && [ -n "$7" ] && [ ! -e "$7/manifest.json" ]; then
+    rm -f "$6"
+    rmdir "$(dirname "$6")" 2>/dev/null
+  fi
+  return 0
 }
 
 command=$1
@@ -147,10 +165,11 @@ case $command in
   add) do_add "$1" ;;
   remove) do_remove "$1" ;;
   write) do_write "$1" "$2" ;;
+  save) do_save "$1" "$2" ;;
   purge) do_purge "$1" "$2" ;;
   teardown) do_teardown "$@" ;;
   *)
-    echo "usage: juice-hook add|remove <hyprland.lua> | write <juice.lua> <text> | purge <juice.lua> <hyprland.lua> | teardown <shell.json> <juice.lua> <hyprland.lua> <id> [delay]" >&2
+    echo "usage: juice-hook add|remove <hyprland.lua> | write <juice.lua> <text> | save <settings.json> <text> | purge <juice.lua> <hyprland.lua> | teardown <shell.json> <juice.lua> <hyprland.lua> <id> [delay]" >&2
     exit 2
     ;;
 esac

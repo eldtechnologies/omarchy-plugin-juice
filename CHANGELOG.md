@@ -3,6 +3,25 @@
 All notable changes to this plugin. The version is set in `manifest.json`;
 the panel shows it from there.
 
+## 0.2.0 — 2026-11-04
+
+- Settings survive disable and enable. They are kept in
+  `~/.local/state/com.eldtechnologies.juice/settings.json` and restored into
+  the new bar entry; `omarchy plugin remove` deletes them.
+- Battery saver (on by default): no turning border or shimmer on battery.
+- Unfocused border: the gradient on unfocused windows at a chosen opacity
+  (`inactiveBorder`; Max uses 30%, the other presets keep your theme's).
+- Custom colours: a `custom` palette of 2 to 5 colours of your own.
+- Plain apps: window classes that get a plain border and no glow.
+- My looks: save the current look under a name, apply or delete it later.
+- Colour swatches in the panel show the gradient in use.
+- Notifications when Juice can't work (no Lua config, `hyprland.lua` not
+  writable, Hyprland errors in `juice.lua`).
+
+Upgrading from 0.1.0: your settings are kept, and Juice marks its bar entry
+with `settingsVersion` the first time it starts. If you are on battery, the
+battery saver pauses turning and shimmer until you plug in.
+
 ## 0.1.0 — 2026-10-11
 
 First release.

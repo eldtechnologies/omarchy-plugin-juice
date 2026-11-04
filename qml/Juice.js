@@ -15,7 +15,9 @@ var PALETTES = {
   aurora: [["accent"], ["bright_magenta", "magenta"], ["bright_cyan", "cyan"], ["accent"]],
   sunset: [["red", "bright_red"], ["orange", "bright_yellow"], ["yellow"], ["red", "bright_red"]],
   ocean: [["blue", "bright_blue"], ["cyan", "bright_cyan"], ["green", "bright_green"], ["blue", "bright_blue"]],
-  mono: [["accent"], ["light_foreground", "foreground"], ["accent"]]
+  mono: [["accent"], ["light_foreground", "foreground"], ["accent"]],
+  // Your own colours (customColors); falls back to aurora without them.
+  custom: null
 }
 
 // Window open/close styles. "stock" leaves Omarchy's popin in place.
@@ -40,21 +42,24 @@ var PRESETS = {
     glow: false, glowRange: 12, glowStrength: 25,
     rotate: true, rotateSeconds: 10, angle: 45, palette: "aurora",
     shimmer: false, shimmerSeconds: 30,
-    windowMotion: "stock", workspaceMotion: "off", dimInactive: 0
+    windowMotion: "stock", workspaceMotion: "off", dimInactive: 0,
+    inactiveBorder: 0, batterySaver: true
   },
   juicy: {
     borderSize: 3, rounding: 8, roundingPower: 2,
     glow: true, glowRange: 18, glowStrength: 47,
     rotate: true, rotateSeconds: 8, angle: 45, palette: "aurora",
     shimmer: true, shimmerSeconds: 24,
-    windowMotion: "stock", workspaceMotion: "off", dimInactive: 0
+    windowMotion: "stock", workspaceMotion: "off", dimInactive: 0,
+    inactiveBorder: 0, batterySaver: true
   },
   max: {
     borderSize: 4, rounding: 12, roundingPower: 2.5,
     glow: true, glowRange: 28, glowStrength: 60,
     rotate: true, rotateSeconds: 5, angle: 45, palette: "aurora",
     shimmer: true, shimmerSeconds: 12,
-    windowMotion: "popin", workspaceMotion: "slide", dimInactive: 10
+    windowMotion: "popin", workspaceMotion: "slide", dimInactive: 10,
+    inactiveBorder: 30, batterySaver: true
   }
 }
 
@@ -74,8 +79,22 @@ var RANGES = {
   rotateSeconds: [2, 10, 0],
   shimmerSeconds: [6, 120, 0],
   angle: [0, 359, 0],
-  dimInactive: [0, 50, 0]
+  dimInactive: [0, 50, 0],
+  // Opacity of the gradient on unfocused borders; 0 leaves Omarchy's own.
+  inactiveBorder: [0, 100, 0]
 }
+
+// Limits for the list settings.
+var CUSTOM_COLORS_MIN = 2
+var CUSTOM_COLORS_MAX = 5
+var PLAIN_APPS_MAX = 20
+var USER_PRESETS_MAX = 8
+var USER_PRESET_NAME_MAX = 24
+// Window classes juice will match. A narrow set on purpose: these are the
+// only characters that ever reach a Lua string from the user, and none of
+// them can end the string or start an escape. "." and "+" are escaped for
+// Hyprland's regex.
+var APP_CLASS_RE = /^[A-Za-z0-9 ._+-]{1,64}$/
 
 var FALLBACK_ACCENT = "7aa2f7"
 
@@ -156,6 +175,17 @@ function _bool(value, fallback) {
   return typeof value === "boolean" ? value : fallback
 }
 
+// QML hands arrays from a `var` property over as list wrappers that are
+// not Arrays; this copies any array-like into a real one (null otherwise).
+function _list(value) {
+  if (Array.isArray(value)) return value
+  if (value === null || typeof value !== "object" || typeof value.length !== "number") return null
+  var n = Math.min(value.length, 1000)
+  var out = []
+  for (var i = 0; i < n; i++) out.push(value[i])
+  return out
+}
+
 function _choice(value, table, fallback) {
   return typeof value === "string" && _has(table, value) ? value : fallback
 }
@@ -168,13 +198,57 @@ function resolveSettings(entry) {
   var base = PRESETS[presetName]
   var s = { preset: presetName }
   for (var key in RANGES) s[key] = clampNumber(_has(raw, key) ? raw[key] : base[key], key, base[key])
-  s.glow = _bool(raw.glow, base.glow)
-  s.rotate = _bool(raw.rotate, base.rotate)
-  s.shimmer = _bool(raw.shimmer, base.shimmer)
+  for (var i = 0; i < BOOL_KEYS.length; i++) s[BOOL_KEYS[i]] = _bool(raw[BOOL_KEYS[i]], base[BOOL_KEYS[i]])
   s.palette = _choice(raw.palette, PALETTES, base.palette)
   s.windowMotion = _choice(raw.windowMotion, WINDOW_MOTION, base.windowMotion)
   s.workspaceMotion = _choice(raw.workspaceMotion, WORKSPACE_MOTION, base.workspaceMotion)
+  s.customColors = parseCustomColors(raw.customColors) || []
+  s.plainApps = parsePlainApps(raw.plainApps) || []
   return s
+}
+
+var BOOL_KEYS = ["glow", "rotate", "shimmer", "batterySaver"]
+
+// "#rrggbb" strings (or "rrggbb", in an array or one space/comma separated
+// string) -> ["rrggbb", ...], or null unless there are 2 to 5 of them and
+// every one is valid. All or nothing, so a typo can't silently drop a colour.
+function parseCustomColors(value) {
+  var items = typeof value === "string" ? value.split(/[\s,]+/) : _list(value)
+  if (!items) return null
+  var out = []
+  for (var i = 0; i < items.length; i++) {
+    if (items[i] === "") continue
+    var m = typeof items[i] === "string" ? /^#?([0-9A-Fa-f]{6})$/.exec(items[i].trim()) : null
+    if (!m) return null
+    out.push(m[1].toLowerCase())
+  }
+  return out.length >= CUSTOM_COLORS_MIN && out.length <= CUSTOM_COLORS_MAX ? out : null
+}
+
+// Window classes (an array, or one comma/newline separated string) -> a
+// clean, deduplicated list, or null if any entry isn't a plain class name.
+// [] is valid: no plain apps.
+function parsePlainApps(value) {
+  var items = typeof value === "string" ? value.split(/[,\n]/) : _list(value)
+  if (!items) return null
+  var out = []
+  for (var i = 0; i < items.length; i++) {
+    if (typeof items[i] !== "string") return null
+    var name = items[i].trim()
+    if (name === "") continue
+    if (!APP_CLASS_RE.test(name)) return null
+    if (out.indexOf(name) < 0) out.push(name)
+  }
+  return out.length <= PLAIN_APPS_MAX ? out : null
+}
+
+// Battery saver: on battery, nothing that animates all the time.
+function onBatterySettings(resolved) {
+  var out = {}
+  for (var key in resolved) if (_has(resolved, key)) out[key] = resolved[key]
+  out.rotate = false
+  out.shimmer = false
+  return out
 }
 
 // Finds this plugin's entry in a bar config (shell.json's `bar`, as the
@@ -187,9 +261,10 @@ function findEntry(barConfig) {
   var layout = barConfig && barConfig.layout
   if (!layout || typeof layout !== "object") return null
   for (var section in layout) {
-    if (!_has(layout, section) || !Array.isArray(layout[section])) continue
-    for (var i = 0; i < layout[section].length; i++) {
-      var entry = layout[section][i]
+    var items = _has(layout, section) ? _list(layout[section]) : null
+    if (!items) continue
+    for (var i = 0; i < items.length; i++) {
+      var entry = items[i]
       if (entry === PLUGIN_ID) return { id: PLUGIN_ID }
       if (entry && entry.id === PLUGIN_ID) return entry
     }
@@ -198,7 +273,11 @@ function findEntry(barConfig) {
 }
 
 // Settings a user can override on top of a preset.
-var OVERRIDE_KEYS = Object.keys(RANGES).concat(["glow", "rotate", "shimmer", "palette", "windowMotion", "workspaceMotion"])
+var OVERRIDE_KEYS = Object.keys(RANGES).concat(BOOL_KEYS, ["palette", "windowMotion", "workspaceMotion"])
+
+// Part of a look (saved with "my looks") but not of a preset: they survive a
+// preset change.
+var LOOK_EXTRA_KEYS = ["customColors"]
 
 // The inline settings of an entry, without its id (what updateEntryInline
 // wants: it replaces the whole entry).
@@ -227,8 +306,15 @@ function _withSetting(entry, key, value) {
     out.showIcon = value === true
   } else if (_has(RANGES, key)) {
     out[key] = clampNumber(value, key, resolveSettings(entry)[key])
-  } else if (key === "glow" || key === "rotate" || key === "shimmer") {
+  } else if (BOOL_KEYS.indexOf(key) >= 0) {
     out[key] = value === true
+  } else if (key === "customColors") {
+    var colors = parseCustomColors(value)
+    if (colors) out.customColors = colors.map(function(hex) { return "#" + hex })
+  } else if (key === "plainApps") {
+    var apps = parsePlainApps(value)
+    if (apps && apps.length > 0) out.plainApps = apps
+    else if (apps) delete out.plainApps
   } else if (key === "palette" && _choice(value, PALETTES, null)) {
     out[key] = value
   } else if (key === "windowMotion" && _choice(value, WINDOW_MOTION, null)) {
@@ -263,6 +349,130 @@ function showIcon(entry) {
   return !(entry && entry.showIcon === false)
 }
 
+// --- My looks: named snapshots of a preset plus its overrides ---------------
+//
+// Stored on the entry as userPresets: [{ name, look: { preset, ...overrides,
+// customColors? } }]. Names are only ever shown as plain text in the panel;
+// they never reach the Lua.
+
+// The look of an entry: its preset, the overrides that differ from it, and
+// the custom colours. Everything validated.
+function lookOf(entry) {
+  var raw = entry !== null && typeof entry === "object" ? entry : {}
+  var out = { preset: resolveSettings(raw).preset }
+  var keys = OVERRIDE_KEYS.concat(LOOK_EXTRA_KEYS)
+  for (var i = 0; i < keys.length; i++)
+    if (_has(raw, keys[i])) out = withSetting(out, keys[i], raw[keys[i]])
+  return out
+}
+
+function cleanPresetName(name) {
+  if (typeof name !== "string") return ""
+  // Control characters out, whitespace collapsed.
+  var clean = name.replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim()
+  return clean.length <= USER_PRESET_NAME_MAX ? clean : clean.slice(0, USER_PRESET_NAME_MAX).trim()
+}
+
+// The entry's saved looks, cleaned: valid names, unique, at most 8.
+function userPresets(entry) {
+  var list = (entry && _list(entry.userPresets)) || []
+  var out = []
+  var seen = {}
+  for (var i = 0; i < list.length && out.length < USER_PRESETS_MAX; i++) {
+    var item = list[i]
+    if (!item || typeof item !== "object") continue
+    var name = cleanPresetName(item.name)
+    if (name === "" || _has(seen, name.toLowerCase())) continue
+    seen[name.toLowerCase()] = true
+    out.push({ name: name, look: lookOf(item.look) })
+  }
+  return out
+}
+
+function _sameLook(a, b) {
+  var sa = resolveSettings(a)
+  var sb = resolveSettings(b)
+  var keys = ["preset"].concat(OVERRIDE_KEYS)
+  for (var i = 0; i < keys.length; i++) if (sa[keys[i]] !== sb[keys[i]]) return false
+  // Custom colours only matter while they are in use.
+  if (sa.palette === "custom" && sa.customColors.join() !== sb.customColors.join()) return false
+  return true
+}
+
+// The entry with the current look saved under `name` (replacing a look of
+// the same name, case-insensitively). Unchanged when the name is empty or
+// the list is full.
+function withUserPreset(entry, name) {
+  var clean = cleanPresetName(name)
+  var out = entrySettings(entry)
+  if (clean === "") return out
+  var list = userPresets(entry)
+  var kept = list.filter(function(p) { return p.name.toLowerCase() !== clean.toLowerCase() })
+  if (kept.length === list.length && list.length >= USER_PRESETS_MAX) return out
+  kept.push({ name: clean, look: lookOf(entry) })
+  out.userPresets = kept
+  return out
+}
+
+function withoutUserPreset(entry, name) {
+  var out = entrySettings(entry)
+  var kept = userPresets(entry).filter(function(p) { return p.name !== name })
+  if (kept.length > 0) out.userPresets = kept
+  else delete out.userPresets
+  return out
+}
+
+// The entry switched to a saved look: like withPreset, then its overrides.
+function withUserPresetApplied(entry, name) {
+  var list = userPresets(entry)
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].name !== name) continue
+    var out = withPreset(entry, list[i].look.preset)
+    delete out.customColors
+    for (var key in list[i].look)
+      if (_has(list[i].look, key) && key !== "preset") out[key] = list[i].look[key]
+    return out
+  }
+  return entrySettings(entry)
+}
+
+// The name of the saved look the entry currently matches, or "".
+function currentUserPreset(entry) {
+  var list = userPresets(entry)
+  for (var i = 0; i < list.length; i++) if (_sameLook(entry, list[i].look)) return list[i].name
+  return ""
+}
+
+// --- Keeping settings across disable/enable ---------------------------------
+
+// Bumped only if the saved format changes. An entry without it is fresh
+// (just enabled, or from 0.1): the service restores the saved settings
+// into it once, then marks it.
+var SETTINGS_VERSION = 1
+
+// Everything worth keeping from an entry (or a saved file), validated: the
+// look, the plain apps and the saved looks. Not showIcon: a re-enabled
+// plugin shows its icon, as Omarchy's defaults say.
+function savedSettings(entry) {
+  var out = lookOf(entry)
+  if (entry && typeof entry === "object") {
+    out = withSetting(out, "plainApps", entry.plainApps)
+    var presets = userPresets(entry)
+    if (presets.length > 0) out.userPresets = presets
+  }
+  return out
+}
+
+// A fresh entry with the saved settings put back.
+function restoredEntry(entry, saved) {
+  var out = entrySettings(entry)
+  for (var i = 0; i < OVERRIDE_KEYS.length; i++) delete out[OVERRIDE_KEYS[i]]
+  var keep = savedSettings(saved)
+  for (var key in keep) if (_has(keep, key)) out[key] = keep[key]
+  out.settingsVersion = SETTINGS_VERSION
+  return out
+}
+
 function _hex2(n) {
   var v = Math.min(255, Math.max(0, Math.round(n)))
   return (v < 16 ? "0" : "") + v.toString(16)
@@ -273,9 +483,16 @@ function rgba(hex, alpha) {
   return "rgba(" + hex + _hex2(alpha * 255) + ")"
 }
 
-function gradientStops(colors, paletteName) {
+// The gradient's colours, as a closed loop (last = first). customColors
+// (validated by parseCustomColors) are used for the custom palette.
+function gradientStops(colors, paletteName, customColors) {
+  if (paletteName === "custom") {
+    var own = parseCustomColors(customColors)
+    if (own) return own.concat([own[0]])
+    paletteName = "aurora"
+  }
   var accent = _has(colors, "accent") ? colors.accent : FALLBACK_ACCENT
-  var spec = PALETTES[_has(PALETTES, paletteName) ? paletteName : "aurora"]
+  var spec = PALETTES[_has(PALETTES, paletteName) && PALETTES[paletteName] ? paletteName : "aurora"]
   var stops = []
   for (var i = 0; i < spec.length; i++) {
     var hex = accent
@@ -300,8 +517,8 @@ function _mixHex(a, b, t) {
 // Every palette is a closed loop (last stop = first stop). Shimmer slides
 // the stops along that loop: phase 0 is exactly gradientStops(), and phase
 // 1 comes back round to it, so the colours flow without a seam.
-function shimmerStops(colors, paletteName, phase) {
-  var stops = gradientStops(colors, paletteName)
+function shimmerStops(colors, paletteName, phase, customColors) {
+  var stops = gradientStops(colors, paletteName, customColors)
   var loop = stops.slice(0, stops.length - 1)
   var m = loop.length
   var p = Number(phase)
@@ -323,7 +540,7 @@ function shimmerStops(colors, paletteName, phase) {
 // given shimmer phase. Hyprland eases each change under the `border` leaf.
 function shimmerLua(colors, settings, phase) {
   var s = resolveSettings(settings)
-  var stops = shimmerStops(colors || {}, s.palette, phase)
+  var stops = shimmerStops(colors || {}, s.palette, phase, s.customColors)
   var border = _luaGradient(stops, 1, s.angle, "")
   var lua = "hl.config({ general = { col = { active_border = " + border + " } }, "
     + "group = { col = { border_active = " + border + " } }"
@@ -354,22 +571,24 @@ function _animation(leaf, speed, bezier, style) {
 // colors (from parseColors) + settings (from resolveSettings) -> juice.lua text.
 function generate(colors, settings) {
   var s = resolveSettings(settings)
-  var stops = gradientStops(colors || {}, s.palette)
+  var stops = gradientStops(colors || {}, s.palette, s.customColors)
   var L = []
 
   L.push("-- Generated by " + PLUGIN_ID + ". Do not edit: the plugin rewrites this file.")
   L.push("-- Change the look in the Juice panel, or disable the plugin to get stock Omarchy back.")
   L.push("")
+  var inactive = s.inactiveBorder > 0
   L.push("local active_border = " + _luaGradient(stops, 1, s.angle, ""))
+  if (inactive) L.push("local inactive_border = " + _luaGradient(stops, s.inactiveBorder / 100, s.angle, ""))
   L.push("")
   L.push("hl.config({")
   L.push("  general = {")
   L.push("    border_size = " + _fmt(s.borderSize) + ",")
-  L.push("    col = { active_border = active_border },")
+  L.push("    col = { active_border = active_border" + (inactive ? ", inactive_border = inactive_border" : "") + " },")
   L.push("  },")
   L.push("")
   L.push("  group = {")
-  L.push("    col = { border_active = active_border },")
+  L.push("    col = { border_active = active_border" + (inactive ? ", border_inactive = inactive_border" : "") + " },")
   L.push("  },")
   L.push("")
   L.push("  decoration = {")
@@ -408,6 +627,15 @@ function generate(colors, settings) {
   }
   var workspaceStyle = WORKSPACE_MOTION[s.workspaceMotion]
   if (workspaceStyle) L.push(_animation("workspaces", 4, "juiceOut", workspaceStyle))
+  if (s.plainApps.length > 0) {
+    // Plain apps: one solid colour (so turning and shimmer don't show) and
+    // no glow. Class names passed APP_CLASS_RE, so only regex dots and
+    // pluses need escaping (doubled for the Lua string).
+    var classes = s.plainApps.map(function(name) { return name.replace(/[.+]/g, "\\\\$&") })
+    L.push("")
+    L.push("hl.window_rule({ match = { class = \"^(" + classes.join("|") + ")$\" }, border_color = \""
+      + rgba(stops[0], 1) + "\", no_shadow = true })")
+  }
   L.push("")
   return L.join("\n")
 }
@@ -422,6 +650,12 @@ if (typeof module !== "undefined") {
     withPreset: withPreset, isCustom: isCustom, showIcon: showIcon,
     resolveSettings: resolveSettings, findEntry: findEntry,
     clampNumber: clampNumber, rgba: rgba, gradientStops: gradientStops, generate: generate,
+    BOOL_KEYS: BOOL_KEYS, parseCustomColors: parseCustomColors, parsePlainApps: parsePlainApps,
+    onBatterySettings: onBatterySettings, lookOf: lookOf, userPresets: userPresets,
+    cleanPresetName: cleanPresetName, withUserPreset: withUserPreset, withoutUserPreset: withoutUserPreset,
+    withUserPresetApplied: withUserPresetApplied, currentUserPreset: currentUserPreset,
+    SETTINGS_VERSION: SETTINGS_VERSION, savedSettings: savedSettings, restoredEntry: restoredEntry,
+    USER_PRESETS_MAX: USER_PRESETS_MAX, PLAIN_APPS_MAX: PLAIN_APPS_MAX,
     shimmerStops: shimmerStops, shimmerLua: shimmerLua, SHIMMER_TICK_MS: SHIMMER_TICK_MS
   }
 }

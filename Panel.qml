@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Wayland
 import qs.Commons
 import qs.Ui
 import "qml/Juice.js" as Juice
@@ -26,6 +27,18 @@ Panel {
 
   readonly property var resolved: Juice.resolveSettings(root.settings)
   readonly property bool custom: Juice.isCustom(root.settings)
+  readonly property var myLooks: Juice.userPresets(root.settings)
+  readonly property string myLook: Juice.currentUserPreset(root.settings)
+  // The gradient as it is now (without the closing stop), for the swatches.
+  readonly property var stops: {
+    var all = Juice.gradientStops(root.service ? root.service.palette : {}, root.resolved.palette,
+      root.resolved.customColors)
+    return all.slice(0, all.length - 1)
+  }
+  // The focused app (the panel itself is a layer, not a window), offered as
+  // a plain app.
+  readonly property string focusedApp: ToplevelManager.activeToplevel
+    ? String(ToplevelManager.activeToplevel.appId || "") : ""
   // The service of this plugin, for its status line; null until it exists.
   readonly property var service: root.bar && root.bar.shell ? root.bar.shell.serviceFor(root.moduleName) : null
   readonly property bool iconShown: Juice.showIcon(root.settings)
@@ -88,6 +101,34 @@ Panel {
     commitTimer.stop()
     root.pendingSettings = null
     root.write(Juice.withPreset(root.settings, name))
+  }
+
+  // Whole-entry changes from helpers that take the current entry.
+  function writeWith(helper, arg) {
+    commitTimer.stop()
+    root.pendingSettings = null
+    return root.write(helper(root.settings, arg))
+  }
+
+  // A text setting: true when it was valid (stored, or already the value).
+  function setText(key, text) {
+    var parsed = key === "customColors" ? Juice.parseCustomColors(text) : Juice.parsePlainApps(text)
+    if (!parsed) return false
+    root.set(key, text)
+    return true
+  }
+
+  // True when the look is saved under that name (also when it already was).
+  function saveLook(text) {
+    var name = Juice.cleanPresetName(text)
+    if (name === "") return false
+    root.writeWith(Juice.withUserPreset, name)
+    var saved = Juice.userPresets(Juice.withUserPreset(root.settings, name))
+    return saved.some(function(p) { return p.name === name })
+  }
+
+  function addPlainApp(name) {
+    root.setText("plainApps", root.resolved.plainApps.concat([name]).join(", "))
   }
 
   // Close first: the icon's slot is the popout owner while it is shown.
@@ -228,6 +269,65 @@ Panel {
     }
   }
 
+  // A text field for a list setting: committed on Enter or when it loses
+  // focus; an invalid value is refused and the hint says why.
+  component SettingText: Column {
+    id: field
+    property string label: ""
+    property string hint: ""
+    property string errorText: ""
+    property string placeholder: ""
+    property string value: ""
+    property var commit: null
+    property bool invalid: false
+    spacing: Style.space(4)
+
+    function reset() { input.text = field.value }
+    onValueChanged: if (!input.activeFocus) field.reset()
+
+    Text {
+      visible: field.label !== ""
+      textFormat: Text.PlainText
+      text: field.label
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.body
+    }
+
+    TextField {
+      id: input
+      width: parent.width
+      foreground: root.foreground
+      font.family: root.fontFamily
+      placeholderText: field.placeholder
+      Component.onCompleted: text = field.value
+      onTextEdited: field.invalid = false
+      onEditingFinished: {
+        if (input.text === field.value) return
+        field.invalid = field.commit ? !field.commit(input.text) : false
+        if (!field.invalid) Qt.callLater(field.reset)
+      }
+    }
+
+    Text {
+      width: parent.width
+      visible: text !== ""
+      wrapMode: Text.Wrap
+      textFormat: Text.PlainText
+      text: field.invalid ? field.errorText : field.hint
+      color: field.invalid ? (root.bar ? root.bar.urgent : Color.urgent) : root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+  }
+
+  component SmallButton: Button {
+    bordered: true
+    foreground: root.foreground
+    fontFamily: root.fontFamily
+    fontSize: Style.font.caption
+  }
+
   component Section: PanelSectionHeader {
     foreground: root.dim
     fontFamily: root.fontFamily
@@ -292,7 +392,8 @@ Panel {
           Text {
             id: title
             textFormat: Text.PlainText
-            text: "JUICE" + (root.custom ? "  ·  CUSTOM" : "")
+            text: "JUICE" + (root.myLook !== "" ? "  ·  " + root.myLook.toUpperCase()
+              : root.custom ? "  ·  CUSTOM" : "")
             color: root.foreground
             font.family: root.fontFamily
             font.pixelSize: Style.font.subtitle
@@ -344,6 +445,17 @@ Panel {
           font.pixelSize: Style.font.caption
         }
 
+        Text {
+          width: parent.width
+          visible: root.service !== null && root.service.batterySaving === true
+          wrapMode: Text.Wrap
+          textFormat: Text.PlainText
+          text: "On battery: turning and shimmer are paused until you plug in (battery saver)."
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+
         ButtonGroup {
           width: parent.width
           options: [
@@ -362,6 +474,10 @@ Panel {
           id: borderPair
           SettingSlider { width: borderPair.cellWidth; label: "Thickness"; key: "borderSize"; unit: " px" }
           SettingSlider { width: borderPair.cellWidth; label: "Rounding"; key: "rounding"; unit: " px" }
+          SettingSlider {
+            width: borderPair.cellWidth; label: "Unfocused border"; key: "inactiveBorder"; unit: "%"
+            step: 5
+          }
         }
         SettingChoice {
           width: parent.width
@@ -371,8 +487,31 @@ Panel {
             { value: "aurora", label: "Aurora" },
             { value: "sunset", label: "Sunset" },
             { value: "ocean", label: "Ocean" },
-            { value: "mono", label: "Mono" }
+            { value: "mono", label: "Mono" },
+            { value: "custom", label: "Custom" }
           ]
+        }
+        Row {
+          spacing: Style.space(4)
+          Repeater {
+            model: root.stops
+            Rectangle {
+              required property var modelData
+              width: Style.space(28)
+              height: Style.space(10)
+              radius: height / 2
+              color: "#" + modelData
+            }
+          }
+        }
+        SettingText {
+          width: parent.width
+          visible: root.resolved.palette === "custom"
+          placeholder: "#ff5f6d #ffc371 #47cacc"
+          value: root.resolved.customColors.map(function(hex) { return "#" + hex }).join(" ")
+          hint: "2 to 5 colours as #rrggbb, separated by spaces."
+          errorText: "Use 2 to 5 colours written as #rrggbb, separated by spaces."
+          commit: function(text) { return root.setText("customColors", text) }
         }
 
         Section { text: "MOTION AND GLOW" }
@@ -389,7 +528,10 @@ Panel {
             active: root.resolved.shimmer
           }
           SettingToggle { width: motionPair.cellWidth; key: "glow"; label: "Glow" }
-          Item { width: motionPair.cellWidth; height: 1 }
+          SettingToggle {
+            width: motionPair.cellWidth; key: "batterySaver"; label: "Battery saver"
+            description: "No turning or shimmer on battery"
+          }
           SettingSlider {
             width: motionPair.cellWidth; label: "Glow size"; key: "glowRange"; unit: " px"
             active: root.resolved.glow
@@ -429,6 +571,54 @@ Panel {
             width: windowPair.cellWidth; label: "Dim unfocused"; key: "dimInactive"; unit: "%"
             step: 5
           }
+        }
+
+        Section { text: "PLAIN APPS" }
+        SettingText {
+          width: parent.width
+          placeholder: "steam_app_570, mpv"
+          value: root.resolved.plainApps.join(", ")
+          hint: "Window classes that get a plain border and no glow (games, video). "
+            + "hyprctl activewindow shows a window's class."
+          errorText: "Use window class names (letters, digits, space . _ + -), separated by commas, up to "
+            + Juice.PLAIN_APPS_MAX + "."
+          commit: function(text) { return root.setText("plainApps", text) }
+        }
+        SmallButton {
+          readonly property bool offer: Juice.parsePlainApps([root.focusedApp]) !== null
+            && root.focusedApp !== "" && root.resolved.plainApps.indexOf(root.focusedApp) < 0
+            && root.resolved.plainApps.length < Juice.PLAIN_APPS_MAX
+          visible: offer
+          text: "Add " + root.focusedApp
+          onClicked: root.addPlainApp(root.focusedApp)
+        }
+
+        Section { text: "MY LOOKS" }
+        Flow {
+          width: parent.width
+          spacing: Style.space(6)
+          visible: root.myLooks.length > 0
+          Repeater {
+            model: root.myLooks
+            SmallButton {
+              required property var modelData
+              text: modelData.name
+              selected: modelData.name === root.myLook
+              tooltipText: "Click to apply, right-click to delete"
+              onClicked: root.writeWith(Juice.withUserPresetApplied, modelData.name)
+              onRightClicked: root.writeWith(Juice.withoutUserPreset, modelData.name)
+            }
+          }
+        }
+        SettingText {
+          width: parent.width
+          placeholder: "Name this look and press Enter"
+          value: ""
+          hint: root.myLooks.length >= Juice.USER_PRESETS_MAX
+            ? "Full (" + Juice.USER_PRESETS_MAX + "): delete one with a right-click first, or reuse a name."
+            : "Saves the current look. Click a look to apply it, right-click to delete it."
+          errorText: "Couldn't save: give it a name, or delete a look first (right-click)."
+          commit: function(text) { return root.saveLook(text) }
         }
 
         Text {
