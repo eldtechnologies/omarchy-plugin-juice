@@ -1,9 +1,10 @@
 // Pure functions behind the juice service: parse the theme palette, resolve
 // settings against presets, and generate ~/.config/hypr/juice.lua.
 //
-// Nothing a user or theme supplies is ever copied into the Lua as text. The
+// Nothing a user or theme supplies is copied into the Lua as free text. The
 // output holds only clamped numbers, rgba() strings rebuilt from parsed hex,
-// and values picked from the fixed tables below. Keep it that way.
+// values picked from the fixed tables below, and plain-app window classes
+// that pass APP_CLASS_RE. Keep it that way.
 //
 // Plain JS (no .pragma) so node can require it for the tests.
 

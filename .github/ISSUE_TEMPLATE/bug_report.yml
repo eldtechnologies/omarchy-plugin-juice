@@ -40,5 +40,5 @@ body:
     id: settings
     attributes:
       label: Your Juice settings
-      description: "`cat ~/.local/state/com.eldtechnologies.juice/settings.json`"
+      description: "`cat ~/.local/state/com.eldtechnologies.juice/settings.json` (it lists your plain apps and look names: remove any you would rather not post)"
       render: json

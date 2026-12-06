@@ -128,7 +128,7 @@ do_save() {
     echo "juice-hook: $dir is a symlink; not saving there" >&2
     return 1
   fi
-  [ -d "$dir" ] || mkdir -p -m 700 "$dir" || return 1
+  [ -d "$dir" ] || mkdir -p "$dir" || return 1
   chmod 700 "$dir" || return 1
   do_write "$1" "$2" 600
 }
@@ -158,7 +158,8 @@ do_teardown() {
   do_purge "$2" "$3"
   # Disabled keeps the saved settings for the next enable; removed (the
   # plugin folder is gone) takes them too.
-  if [ -n "$6" ] && [ -n "$7" ] && [ ! -e "$7" ]; then
+  # Like the save, never through a symlinked folder.
+  if [ -n "$6" ] && [ -n "$7" ] && [ ! -e "$7" ] && [ ! -L "$(dirname "$6")" ]; then
     rm -f "$6"
     rmdir "$(dirname "$6")" 2>/dev/null
   fi

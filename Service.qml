@@ -402,7 +402,10 @@ Item {
       root.writeBlocked = false
       root.writeFailLogged = false
       writeRetryTimer.stop()
-      if (hookAdded || root.hyprlandMissedJuice) root.requestReload()
+      // A change made and undone before the settle leaves the file as it
+      // was, but the live chunks in between set things the file leaves out
+      // (dim, glow, unfocused border, animations): only a reload clears them.
+      if (hookAdded || root.hyprlandMissedJuice || root.liveApplied) root.requestReload()
       return
     }
     var command = hookCommand(["write", root.juiceLuaPath, text])
