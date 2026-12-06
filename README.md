@@ -20,7 +20,7 @@ Version 0.2.0 · [Changelog](CHANGELOG.md) · MIT licensed ·
 
 | The look | The panel |
 |---|---|
-| ![A focused terminal with a blue-purple-cyan gradient border, rounded corners and a soft glow in the same colours](docs/screenshots/look.png) | ![The Juice panel: presets, border, motion and glow, and window settings in two columns](docs/screenshots/panel.png) |
+| ![Two terminals side by side; the focused one has a blue-pink-green gradient border, rounded corners and a soft glow in the same colours](docs/screenshots/look.png) | ![The Juice panel: presets, border, colour palettes, motion and glow, battery saver, window settings, plain apps and saved looks](docs/screenshots/panel.png) |
 
 ## Requirements
 
