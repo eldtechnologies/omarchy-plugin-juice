@@ -26,7 +26,7 @@ Version 0.2.0 · [Changelog](CHANGELOG.md) · MIT licensed ·
 
 - Omarchy with the Quickshell-based Omarchy shell and Hyprland's Lua
   configuration (`~/.config/hypr/hyprland.lua`). Built and tested on
-  Hyprland 0.56.
+  Hyprland 0.57 with Omarchy 4.6 (Qt 6.12).
 - `jq` (ships with Omarchy)
 
 ## Install
@@ -266,6 +266,12 @@ of the shell log.
 omarchy restart shell     # after QML edits: the shell does not watch through the symlink
 node --test 'tests/*.test.mjs'   # needs node, lua, luac and jq
 ```
+
+A linked checkout is for development only. Omarchy does not accept a
+symlinked plugin folder, so `omarchy plugin update` fails for it, and its
+rollback then runs `git reset --hard` in your checkout: commit first, or
+update other plugins by name (`omarchy plugin update <id>`). Install with
+`omarchy plugin add` or `./install.sh` when you are done.
 
 The tests check the generator (every preset, palette and motion produces
 valid Lua inside Hyprland's limits, and hostile settings or theme files

@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "qml/Juice.js" as Juice
 
@@ -105,7 +106,7 @@ Panel {
   readonly property var service: root.bar && root.bar.shell ? root.bar.shell.serviceFor(root.moduleName) : null
   readonly property bool iconShown: Juice.showIcon(root.entry)
 
-  readonly property color foreground: root.bar ? root.bar.foreground : Color.foreground
+  readonly property color foreground: root.bar ? root.bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(root.foreground, 1.55)
   readonly property string fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
   readonly property int cardWidth: Style.space(560)
@@ -395,6 +396,13 @@ Panel {
       foreground: root.foreground
       font.family: root.fontFamily
       placeholderText: field.placeholder
+      // A writable text field reads the clipboard to know whether it can
+      // paste, and on some Qt builds reads all of it, however large. Only
+      // the field in use is writable: the panel open, and the field focused
+      // or under the pointer. (Hover counts so that a click lands where it
+      // was aimed: Qt moves the cursor to the end when a field becomes
+      // writable.)
+      readOnly: !(root.opened && field.visible && (activeFocus || hovered))
       Component.onCompleted: text = field.value
       onTextEdited: {
         field.invalid = false
@@ -414,7 +422,7 @@ Panel {
       wrapMode: Text.Wrap
       textFormat: Text.PlainText
       text: field.invalid ? field.errorText : field.hint
-      color: field.invalid ? (root.bar ? root.bar.urgent : Color.urgent) : root.dim
+      color: field.invalid ? (root.bar ? root.bar.urgent : Commons.Color.urgent) : root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
     }
@@ -539,7 +547,7 @@ Panel {
           wrapMode: Text.Wrap
           textFormat: Text.PlainText
           text: "Not loaded: Juice could not write its hook or juice.lua. See the shell log."
-          color: root.bar ? root.bar.urgent : Color.urgent
+          color: root.bar ? root.bar.urgent : Commons.Color.urgent
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }

@@ -364,3 +364,15 @@ test("teardown keeps the saved settings when it isn't told the plugin folder", (
   hook(dir, "teardown", files.shell, files.juice, files.hypr, ID, "0", saved, "")
   assert.ok(fs.existsSync(saved))
 })
+
+test("teardown deletes nothing through a symlinked settings folder", () => {
+  const { files, saved, pluginDir } = savedFixture()
+  const dir = path.dirname(files.shell)
+  const real = path.dirname(saved)
+  const linked = path.join(dir, "linked")
+  fs.symlinkSync(real, linked)
+  fs.rmSync(pluginDir, { recursive: true })
+  hook(dir, "teardown", files.shell, files.juice, files.hypr, ID, "0", path.join(linked, "settings.json"), pluginDir)
+  assert.ok(fs.existsSync(saved), "the file behind the link is kept")
+  assert.ok(fs.lstatSync(linked).isSymbolicLink())
+})

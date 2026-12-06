@@ -21,7 +21,8 @@ Only the latest release and `main` receive security fixes.
 Omarchy plugins run as unsandboxed code inside the desktop shell, so review
 the source before installing. In short, this plugin:
 
-- makes no network connections, needs no account, and never uses `sudo`;
+- makes no network connections, needs no account, and asks for no
+  elevated privileges;
 - writes only `~/.config/hypr/juice.lua` and two marked lines at the end of
   `~/.config/hypr/hyprland.lua`, plus `hyprland.lua.bak.juice.*` backups
   next to it (the newest five kept) and short-lived temp files: a
@@ -31,7 +32,10 @@ the source before installing. In short, this plugin:
   copy of its settings in `~/.local/state/com.eldtechnologies.juice/settings.json`
   (folder mode 700, set on every save, and refused if the folder is a
   symlink; file 600, written the same atomic way), deleted when the plugin
-  is removed while enabled or by `uninstall.sh`. It never touches
+  is removed while enabled or by `uninstall.sh` (never through a symlinked
+  folder). Through the shell it also rewrites its own bar entry in
+  `shell.json`: your changes in the panel, and once after an enable or an
+  upgrade to put the saved settings back. It never touches
   `/usr/share/omarchy`, the theme's files, or the rest of your Hyprland
   config;
 - generates Lua that Hyprland runs as configuration. Only clamped numbers,
@@ -46,8 +50,16 @@ the source before installing. In short, this plugin:
   generated Lua as `juice.lua`, without window rules), over Hyprland's own
   local request socket (`$XDG_RUNTIME_DIR/hypr/…/.socket.sock`) as `/eval`,
   built the same way;
-- runs `hyprctl`, `sh`, `jq` and `notify-send` with argument lists, never a
-  shell command built from values;
+- runs `hyprctl`, `sh`, `jq`, `head` and `notify-send` with argument lists,
+  never a shell command built from values;
+- takes nothing into the shell whole. The shell process is shared with the
+  bar and the lock screen, so every file the service reads (`colors.toml`,
+  `juice.lua`, the saved settings, its own hook script) comes through
+  `head -c` with a size limit, and a larger file is not parsed at all; what
+  a child process prints is kept up to a limit or discarded; every child
+  the service waits for has a deadline, after which it is stopped and then
+  killed. The panel's text fields are read-only except the one in use, so
+  an unused field never reads the clipboard;
 - reads its settings from the shell's bar configuration, its saved copy, the current
   theme's `colors.toml`, and (when the service stops, to tell a disable from
   a shell restart) `~/.config/omarchy/shell.json` with `jq`, and treats all

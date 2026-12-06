@@ -3,7 +3,7 @@
 All notable changes to this plugin. The version is set in `manifest.json`;
 the panel shows it from there.
 
-## 0.2.0 — 2026-11-04
+## 0.2.0 — 2026-12-06
 
 - Settings survive disable and enable. They are kept in
   `~/.local/state/com.eldtechnologies.juice/settings.json` and restored into
@@ -26,6 +26,14 @@ the panel shows it from there.
   starts from the colours in use; custom colours apply as you type.
 - Notifications when Juice can't work (no Lua config, `hyprland.lua` not
   writable, Hyprland errors in `juice.lua`).
+- Hardening, in line with the Omarchy plugin marketplace's reviews: every
+  file the service reads goes through a size limit before the shell takes
+  it in, output from the tools it runs is capped or discarded, each of them
+  has a deadline, and the panel's text fields are read-only unless in use.
+  Details in `SECURITY.md`.
+- Omarchy 4.5 and 4.6: the panel uses `Commons.Color` (Qt 6.12 has a
+  `Color` type of its own that hides the bare name).
+- CI actions are pinned to commits and kept current by Dependabot.
 
 Upgrading from 0.1.0:
 

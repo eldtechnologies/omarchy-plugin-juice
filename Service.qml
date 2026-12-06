@@ -25,6 +25,123 @@ import "qml/Juice.js" as Juice
 Item {
   id: root
 
+  // Nothing from outside is taken into the shell whole. This process is
+  // shared with the bar and the lock screen, so what a file or a child
+  // process can make it allocate is capped here, before the allocation.
+
+  // What a child prints, kept only up to `limit` characters. It arrives in
+  // pipe-sized pieces; once the total would pass the limit everything is
+  // dropped and `over` says so. (Quickshell's own collector keeps all of it.)
+  component CappedText: SplitParser {
+    property int limit: 65536
+    property string text: ""
+    property bool over: false
+    splitMarker: ""
+    function reset() {
+      text = ""
+      over = false
+    }
+    onRead: function(data) {
+      if (over) return
+      if (text.length + data.length > limit) {
+        over = true
+        text = ""
+      } else {
+        text += data
+      }
+    }
+  }
+
+  // Output nobody reads. A stream without a parser is kept whole by the shell
+  // for as long as the Process lives, whatever the child prints, so every
+  // stream of every Process here has one: CappedText, or this.
+  component Discard: SplitParser {
+    splitMarker: ""
+    onRead: function(data) {}
+  }
+
+  // A child is asked to stop when its time is up, and killed two seconds
+  // later if it is still there, so one that hangs cannot wedge what waits
+  // for it. The kill is for the run that was asked to stop and no other: it
+  // is called off the moment that run ends.
+  component Watchdog: Timer {
+    id: watchdog
+    property var process: null
+    property int seconds: 10
+    property Timer kill: Timer {
+      interval: 2000
+      onTriggered: if (watchdog.process && watchdog.process.running) watchdog.process.signal(9)
+    }
+    property Connections ended: Connections {
+      target: watchdog.process
+      function onRunningChanged() { if (!watchdog.process.running) watchdog.kill.stop() }
+    }
+    interval: seconds * 1000
+    running: process !== null && process.running
+    onTriggered: {
+      if (!process) return
+      process.running = false
+      kill.restart()
+    }
+  }
+
+  // A file read with a hard size limit: `head` hands over at most `limit`
+  // bytes and one more, and a file that turns out larger is not parsed at
+  // all. A file view has no such cap, so it is used only to notice a change
+  // (it is told not to load). Changes are read once they settle, one read at
+  // a time.
+  component CappedFile: Item {
+    id: capped
+    property string path: ""
+    property int limit: 262144
+    property bool watch: false
+    property bool again: false
+    signal loaded(string text)
+    signal failed(bool tooLarge)
+
+    function read() {
+      if (capped.path === "") return
+      if (reader.running) { capped.again = true; return }
+      readerOut.reset()
+      reader.command = ["head", "-c", String(capped.limit + 1), "--", capped.path]
+      reader.running = true
+    }
+
+    onPathChanged: read()
+
+    FileView {
+      path: capped.watch ? capped.path : ""
+      preload: false
+      watchChanges: true
+      printErrors: false
+      onFileChanged: settle.restart()
+    }
+
+    Timer {
+      id: settle
+      interval: 50
+      onTriggered: capped.read()
+    }
+
+    Process {
+      id: reader
+      running: false
+      stdout: CappedText { id: readerOut; limit: capped.limit }
+      stderr: Discard {}
+      onExited: function(exitCode, exitStatus) {
+        if (exitCode === 0 && exitStatus === 0 && !readerOut.over) capped.loaded(readerOut.text)
+        else capped.failed(readerOut.over)
+        readerOut.reset()
+        if (capped.again) {
+          capped.again = false
+          settle.restart()
+        }
+      }
+    }
+
+    Watchdog { process: reader }
+  }
+
   // Injected by omarchy-shell (capability-scoped for third-party plugins).
   property var shell: null
   property var manifest: null
@@ -77,10 +194,15 @@ Item {
   property bool colorsLoaded: false
   property bool juiceLoaded: false
 
-  // juiceExists follows the disk through the watcher on juiceFile; hookOk is
+  // juiceExists follows the disk through the watcher in juiceFile; hookOk is
   // the result of the last hook check. Both must hold before anything is
   // sent to Hyprland: without them it isn't running juice.lua.
   property bool juiceExists: false
+  // juice.lua as last read from disk, or as just written.
+  property string juiceText: ""
+  // bin/juice-hook, read once at startup; hookReady once that read ended.
+  property string hookScript: ""
+  property bool hookReady: false
   property bool hookOk: false
   readonly property bool juiceActive: juiceExists && hookOk
 
@@ -130,7 +252,8 @@ Item {
   // let the teardown decide. barConfig is replaced on every config change
   // anywhere, so only a change to Juice's own entry goes further.
   function updateSettings() {
-    if (!root.barConfig) return
+    // Not before the hook script is in memory: the save below runs it.
+    if (!root.barConfig || !root.hookReady) return
     var entry = Juice.findEntry(root.barConfig)
     // A fresh entry (just enabled, or from 0.1) gets the saved settings
     // back. The look uses them at once; writing them into shell.json waits
@@ -203,19 +326,21 @@ Item {
     id: autoreloadProcess
     running: true
     command: ["hyprctl", "getoption", "misc:disable_autoreload", "-j"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        try {
-          var option = JSON.parse(text)
-          var off = option.bool !== undefined ? option.bool : option.int
-          root.autoreload = off === false || off === 0
-        } catch (e) {
-          root.autoreload = false
-        }
+    stdout: CappedText { id: autoreloadOut; limit: 4096 }
+    stderr: Discard {}
+    onExited: function(exitCode, exitStatus) {
+      try {
+        var option = JSON.parse(autoreloadOut.text)
+        var off = option.bool !== undefined ? option.bool : option.int
+        root.autoreload = exitCode === 0 && exitStatus === 0 && (off === false || off === 0)
+      } catch (e) {
+        root.autoreload = false
       }
+      autoreloadOut.reset()
     }
   }
+
+  Watchdog { process: autoreloadProcess }
 
   property string pendingLiveLua: ""
   property bool liveApplied: false
@@ -292,7 +417,7 @@ Item {
         onRead: function(data) {
           if (data.trim() === "ok" || root.liveReplyLogged) return
           root.liveReplyLogged = true
-          console.warn("juice: Hyprland rejected a live change (logged once): " + data)
+          console.warn("juice: Hyprland rejected a live change (logged once): " + data.slice(0, 400))
         }
       }
       onError: function(error) {
@@ -367,14 +492,14 @@ Item {
 
   // Runs bin/juice-hook from memory (see hookScriptFile).
   function hookCommand(args) {
-    var script = hookScriptFile.text()
+    var script = root.hookScript
     return script === "" ? null : ["sh", "-c", script, "juice-hook"].concat(args)
   }
 
   // Hook first, then juice.lua (writeJuice runs when the hook check exits).
   // Doing both at once raced: a reload between them missed the hook.
   function regenerate() {
-    if (!configLoaded || !colorsLoaded || !juiceLoaded || !settings) return
+    if (!configLoaded || !colorsLoaded || !juiceLoaded || !hookReady || !settings) return
     if (hookProcess.running) {
       root.regenPending = true
       return
@@ -396,7 +521,7 @@ Item {
     }
     var text = Juice.generate(root.palette, root.effective)
     root.lastGenerated = text
-    if (root.juiceExists && text === juiceFile.text()) {
+    if (root.juiceExists && text === root.juiceText) {
       // Already on disk, so any earlier write failure is over. Hyprland may
       // still be running without it.
       root.writeBlocked = false
@@ -411,6 +536,7 @@ Item {
     var command = hookCommand(["write", root.juiceLuaPath, text])
     if (!command) return
     root.reloadDuringWrite = false
+    writeProcess.writing = text
     writeProcess.command = command
     writeProcess.running = true
   }
@@ -533,36 +659,49 @@ Item {
 
   // Read once, at startup, and kept in memory: `omarchy plugin remove`
   // deletes the plugin folder before the teardown in onDestruction runs.
-  FileView {
+  CappedFile {
     id: hookScriptFile
     path: root.hookScriptPath
-    blockLoading: true
+    limit: 65536
+    onLoaded: function(text) {
+      root.hookScript = text
+      root.hookReady = true
+      root.updateSettings()
+      regenTimer.restart()
+    }
+    onFailed: function(tooLarge) {
+      // regenerate() logs that the script could not be read.
+      root.hookReady = true
+      root.updateSettings()
+      regenTimer.restart()
+    }
   }
 
   // theme-set swaps the whole theme folder, then rewrites theme.name, so a
   // change here means colors.toml is new: re-read it rather than watching it
   // (a watch on the old folder's file would be gone). Only the change
-  // signal matters; the name itself is never used.
+  // signal matters; the name itself is never read.
   FileView {
     id: themeNameFile
     path: root.themeNamePath
+    preload: false
     watchChanges: true
     printErrors: false
-    onFileChanged: colorsFile.reload()
+    onFileChanged: colorsFile.read()
   }
 
   // Parsed with the alias steps of Omarchy's own resolver (Juice.themePalette).
-  FileView {
+  // A missing, unreadable or oversized palette is no palette.
+  CappedFile {
     id: colorsFile
     path: root.colorsPath
-    watchChanges: false
-    printErrors: false
-    onLoaded: {
-      root.palette = Juice.themePalette(text())
+    limit: 262144
+    onLoaded: function(text) {
+      root.palette = Juice.themePalette(text)
       root.colorsLoaded = true
       regenTimer.restart()
     }
-    onLoadFailed: {
+    onFailed: function(tooLarge) {
       root.palette = ({})
       root.colorsLoaded = true
       regenTimer.restart()
@@ -570,48 +709,51 @@ Item {
   }
 
   // Read and watched only; writes go through `juice-hook write`.
-  FileView {
+  CappedFile {
     id: juiceFile
     path: root.juiceLuaPath
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: {
+    limit: 262144
+    watch: true
+    onLoaded: function(text) {
       root.juiceExists = true
       // Our own writes come back here through the watcher; only a file that
       // differs from what we generated, or one Hyprland missed (deleted and
       // put back by someone else), needs the full regenerate.
-      var current = root.settings && root.juiceLoaded && text() === root.lastGenerated
+      var current = root.settings && root.juiceLoaded && text === root.lastGenerated
+      root.juiceText = text
       root.juiceLoaded = true
       if ((!current || root.hyprlandMissedJuice) && !root.writeBlocked) regenTimer.restart()
     }
-    onLoadFailed: {
-      root.juiceExists = false
-      root.hyprlandMissedJuice = true
+    onFailed: function(tooLarge) {
+      // Too large to be ours: there, but to be replaced. Otherwise missing
+      // (or unreadable, which the write that follows will report).
+      root.juiceExists = tooLarge
+      root.juiceText = ""
+      if (!tooLarge) root.hyprlandMissedJuice = true
       root.juiceLoaded = true
       if (!root.writeBlocked) regenTimer.restart()
     }
   }
 
   // The saved settings: read once at startup (only a fresh entry needs
-  // them), then written by saveSettings.
-  FileView {
+  // them), then written by saveSettings. A missing, unreadable or oversized
+  // file is no saved settings.
+  CappedFile {
     id: savedFile
     path: root.savedPath
-    watchChanges: false
-    printErrors: false
-    onLoaded: {
+    limit: 65536
+    onLoaded: function(text) {
       try {
-        var parsed = JSON.parse(text())
+        var parsed = JSON.parse(text)
         root.savedOnDisk = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null
       } catch (e) {
         root.savedOnDisk = null
       }
-      root.savedText = text()
+      root.savedText = text
       root.savedLoaded = true
       root.updateSettings()
     }
-    onLoadFailed: {
+    onFailed: function(tooLarge) {
       root.savedOnDisk = null
       root.savedLoaded = true
       root.updateSettings()
@@ -622,8 +764,10 @@ Item {
     id: saveProcess
     property string pendingText: ""
     property string queuedText: ""
-    onExited: function(exitCode) {
-      if (exitCode === 0) {
+    stdout: Discard {}
+    stderr: Discard {}
+    onExited: function(exitCode, exitStatus) {
+      if (exitCode === 0 && exitStatus === 0) {
         root.savedText = pendingText
         root.savedOnDisk = JSON.parse(pendingText)
       } else {
@@ -642,16 +786,28 @@ Item {
     }
   }
 
+  Watchdog { process: saveProcess }
+
   // juice-hook write: temp file + mv, so nobody reads a half-written file,
-  // and a definite exit code (a FileView save's completion signal can go
+  // and a definite exit code (a file view save's completion signal can go
   // missing when a reload overlaps it, which wedged the service).
   Process {
     id: writeProcess
-    onExited: function(exitCode) {
-      // Re-read either way: text() and juiceExists must reflect the disk
-      // before the reload's regenerate compares against them.
-      juiceFile.reload()
-      if (exitCode === 0) {
+    property string writing: ""
+    stdout: Discard {}
+    stderr: Discard {}
+    onExited: function(exitCode, exitStatus) {
+      var written = exitCode === 0 && exitStatus === 0
+      // juiceText and juiceExists must reflect the disk before the reload's
+      // regenerate compares against them: a write that worked put `writing`
+      // there, and the file is read again either way.
+      if (written) {
+        root.juiceText = writing
+        root.juiceExists = true
+      }
+      writing = ""
+      juiceFile.read()
+      if (written) {
         root.writeBlocked = false
         root.writeFailLogged = false
         writeRetryTimer.stop()
@@ -671,6 +827,8 @@ Item {
       }
     }
   }
+
+  Watchdog { process: writeProcess }
 
   Timer {
     id: shimmerTimer
@@ -704,7 +862,7 @@ Item {
         onRead: function(data) {
           if (data.trim() === "ok" || root.evalReplyLogged) return
           root.evalReplyLogged = true
-          console.warn("juice: Hyprland rejected a shimmer step (logged once): " + data)
+          console.warn("juice: Hyprland rejected a shimmer step (logged once): " + data.slice(0, 400))
         }
       }
       onError: function(error) {
@@ -743,6 +901,8 @@ Item {
   Process {
     id: reloadProcess
     command: ["hyprctl", "reload"]
+    stdout: Discard {}
+    stderr: Discard {}
     onExited: {
       if (root.reloadPending) {
         root.reloadPending = false
@@ -751,11 +911,17 @@ Item {
     }
   }
 
+  Watchdog { process: reloadProcess }
+
   // juice-hook add exits 0 (hook present), 10 (added), 11 (no
   // hyprland.lua) or 1 (error).
   Process {
     id: hookProcess
-    onExited: function(exitCode) {
+    stdout: Discard {}
+    stderr: Discard {}
+    onExited: function(exitCode, exitStatus) {
+      // Killed (by the watchdog, or anything else) is an error like any other.
+      if (exitStatus !== 0) exitCode = 1
       root.hookOk = exitCode === 0 || exitCode === 10
       if (exitCode === 1) {
         console.warn("juice: could not add the hook to " + root.hyprlandLuaPath)
@@ -778,20 +944,27 @@ Item {
     }
   }
 
+  Watchdog { process: hookProcess }
+
   Process {
     id: configErrorsProcess
     command: ["hyprctl", "configerrors"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var errors = text.trim()
-        if (errors !== "") console.warn("juice: hyprctl configerrors after reload:\n" + errors)
-        if (/juice/i.test(errors))
-          root.notifyOnce("configerrors", "Hyprland reported a problem with Juice",
-            "Run hyprctl configerrors for details. This Hyprland may be newer or older than Juice supports.")
-      }
+    stdout: CappedText { id: configErrorsOut; limit: 16384 }
+    stderr: Discard {}
+    onExited: {
+      // More than the cap is not kept, so whether it names Juice is not
+      // known: it is logged as such, and nobody is notified.
+      var errors = configErrorsOut.text.trim()
+      if (configErrorsOut.over) console.warn("juice: hyprctl configerrors after reload is too long to show; run it for details")
+      else if (errors !== "") console.warn("juice: hyprctl configerrors after reload:\n" + errors)
+      if (/juice/i.test(errors))
+        root.notifyOnce("configerrors", "Hyprland reported a problem with Juice",
+          "Run hyprctl configerrors for details. This Hyprland may be newer or older than Juice supports.")
+      configErrorsOut.reset()
     }
   }
+
+  Watchdog { process: configErrorsProcess }
 
   // After any reload (ours, the user's, a theme switch) the eval'd shimmer is
   // gone, unless a request was still in flight and lands after it; and an

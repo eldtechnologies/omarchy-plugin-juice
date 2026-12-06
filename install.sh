@@ -26,6 +26,7 @@ if [[ ${1:-} == "--link" ]]; then
   fi
   ln -sfn "$source_dir" "$plugin_dir"
   echo "Linked. The shell does not watch through symlinks: run 'omarchy restart shell' after QML edits."
+  echo "For development only: 'omarchy plugin update' fails for a linked plugin and resets the checkout (see README, Developing)."
 else
   # Start clean so files dropped from newer versions don't linger.
   if [[ -L $plugin_dir ]]; then rm "$plugin_dir"; else rm -rf "$plugin_dir"; fi
