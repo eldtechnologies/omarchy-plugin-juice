@@ -29,21 +29,36 @@ Item {
   // shared with the bar and the lock screen, so what a file or a child
   // process can make it allocate is capped here, before the allocation.
 
-  // What a child prints, kept only up to `limit` characters. It arrives in
-  // pipe-sized pieces; once the total would pass the limit everything is
-  // dropped and `over` says so. (Quickshell's own collector keeps all of it.)
+  // What a child prints, kept only up to `limit` bytes. It arrives in
+  // pipe-sized pieces, each already decoded; once the total would pass the
+  // limit everything is dropped and `over` says so. The bytes are counted
+  // from the decoded text, never below what was read (a character split
+  // between two pieces is lost and counts for more), so a file `head` cut
+  // at limit + 1 bytes is always over. (Quickshell's own collector keeps all of it.)
   component CappedText: SplitParser {
     property int limit: 65536
     property string text: ""
+    property int bytes: 0
     property bool over: false
     splitMarker: ""
     function reset() {
       text = ""
+      bytes = 0
       over = false
+    }
+    // UTF-8 length; half of a surrogate pair counts two, the pair four.
+    function utf8Length(s) {
+      var n = 0
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charCodeAt(i)
+        n += c < 0x80 ? 1 : c < 0x800 ? 2 : (c >= 0xD800 && c <= 0xDFFF) ? 2 : 3
+      }
+      return n
     }
     onRead: function(data) {
       if (over) return
-      if (text.length + data.length > limit) {
+      bytes += utf8Length(data)
+      if (bytes > limit) {
         over = true
         text = ""
       } else {
@@ -75,6 +90,13 @@ Item {
     property Connections ended: Connections {
       target: watchdog.process
       function onRunningChanged() { if (!watchdog.process.running) watchdog.kill.stop() }
+      // A process started again from its own onExited never reads as
+      // stopped: the run that ended takes its kill with it, and the next
+      // gets a full time of its own.
+      function onExited() {
+        watchdog.kill.stop()
+        if (watchdog.process.running) watchdog.restart()
+      }
     }
     interval: seconds * 1000
     running: process !== null && process.running
@@ -96,6 +118,7 @@ Item {
     property int limit: 262144
     property bool watch: false
     property bool again: false
+    property bool pending: false
     signal loaded(string text)
     signal failed(bool tooLarge)
 
@@ -104,6 +127,7 @@ Item {
       if (reader.running) { capped.again = true; return }
       readerOut.reset()
       reader.command = ["head", "-c", String(capped.limit + 1), "--", capped.path]
+      capped.pending = true
       reader.running = true
     }
 
@@ -128,7 +152,15 @@ Item {
       running: false
       stdout: CappedText { id: readerOut; limit: capped.limit }
       stderr: Discard {}
+      // A child that could not be started stops without exiting: that is a
+      // failed read too, or whoever waits for this file waits for ever.
+      onRunningChanged: {
+        if (running || !capped.pending) return
+        capped.pending = false
+        capped.failed(false)
+      }
       onExited: function(exitCode, exitStatus) {
+        capped.pending = false
         if (exitCode === 0 && exitStatus === 0 && !readerOut.over) capped.loaded(readerOut.text)
         else capped.failed(readerOut.over)
         readerOut.reset()
@@ -344,6 +376,13 @@ Item {
 
   property string pendingLiveLua: ""
   property bool liveApplied: false
+  // What liveLua gives for the look in juice.lua, and whether a chunk other
+  // than that went out since the last reload. Such a chunk may have set
+  // things the file leaves out (dim, glow, unfocused border, animations),
+  // which only a reload clears; the same chunk again (shimmer off, a
+  // setting the file does not hold) changes nothing a reload would.
+  property string fileLiveLua: ""
+  property bool liveDirty: false
   property var liveSocket: null
 
   function sendLive() {
@@ -355,6 +394,7 @@ Item {
   function sendPendingLive() {
     if (root.pendingLiveLua === "" || !root.juiceActive) return
     var request = "/eval " + root.pendingLiveLua
+    if (root.pendingLiveLua !== root.fileLiveLua) root.liveDirty = true
     root.pendingLiveLua = ""
     // The live chunk sets the border too: the next shimmer step must be
     // sent even if it equals the last one. It is not a shimmer step itself
@@ -520,6 +560,7 @@ Item {
       return
     }
     var text = Juice.generate(root.palette, root.effective)
+    var live = Juice.liveLua(root.palette, root.effective)
     root.lastGenerated = text
     if (root.juiceExists && text === root.juiceText) {
       // Already on disk, so any earlier write failure is over. Hyprland may
@@ -528,15 +569,17 @@ Item {
       root.writeFailLogged = false
       writeRetryTimer.stop()
       // A change made and undone before the settle leaves the file as it
-      // was, but the live chunks in between set things the file leaves out
-      // (dim, glow, unfocused border, animations): only a reload clears them.
-      if (hookAdded || root.hyprlandMissedJuice || root.liveApplied) root.requestReload()
+      // was, but a live chunk in between may have set things the file
+      // leaves out: only a reload clears them (see liveDirty).
+      if (!root.liveDirty) root.fileLiveLua = live
+      if (hookAdded || root.hyprlandMissedJuice || root.liveDirty) root.requestReload()
       return
     }
     var command = hookCommand(["write", root.juiceLuaPath, text])
     if (!command) return
     root.reloadDuringWrite = false
     writeProcess.writing = text
+    writeProcess.writingLive = live
     writeProcess.command = command
     writeProcess.running = true
   }
@@ -794,6 +837,7 @@ Item {
   Process {
     id: writeProcess
     property string writing: ""
+    property string writingLive: ""
     stdout: Discard {}
     stderr: Discard {}
     onExited: function(exitCode, exitStatus) {
@@ -804,6 +848,7 @@ Item {
       if (written) {
         root.juiceText = writing
         root.juiceExists = true
+        root.fileLiveLua = writingLive
       }
       writing = ""
       juiceFile.read()
@@ -980,6 +1025,7 @@ Item {
       }
       root.shimmerApplied = root.evalBusy
       root.liveApplied = root.liveSocket !== null
+      if (root.liveSocket === null) root.liveDirty = false
       root.sentShimmerLua = ""
       if (!configErrorsProcess.running) configErrorsProcess.running = true
       if (!root.settings) return

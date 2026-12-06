@@ -72,6 +72,11 @@ do_add() {
     echo "juice-hook: $f is not writable" >&2
     return 1
   fi
+  # Stopped midway (the service gives every run a deadline), the temp file
+  # goes too.
+  tmp=""
+  trap 'rm -f "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
   tmp=$(mktemp) || return 1
   # A marker without its hook is left from a failed write: drop it in the
   # same pass so failures can't pile up blocks.
@@ -95,6 +100,9 @@ do_remove() {
   [ -f "$f" ] || return 0
   grep -qxF -e "$hook" "$f" || grep -qxF -e "$marker" "$f" || return 0
   [ -w "$f" ] || { echo "juice-hook: $f is not writable" >&2; return 1; }
+  tmp=""
+  trap 'rm -f "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
   tmp=$(mktemp) || return 1
   status=1
   if strip "$f" "$tmp" && replace "$f" "$tmp"; then status=0; fi
@@ -136,7 +144,8 @@ do_save() {
 do_purge() {
   rm -f "$1"
   do_remove "$2"
-  hyprctl reload > /dev/null 2>&1
+  # Nobody waits for the teardown, so the reload has a deadline of its own.
+  timeout 10 hyprctl reload > /dev/null 2>&1
   return 0
 }
 

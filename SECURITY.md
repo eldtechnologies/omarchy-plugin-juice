@@ -34,8 +34,9 @@ the source before installing. In short, this plugin:
   symlink; file 600, written the same atomic way), deleted when the plugin
   is removed while enabled or by `uninstall.sh` (never through a symlinked
   folder). Through the shell it also rewrites its own bar entry in
-  `shell.json`: your changes in the panel, and once after an enable or an
-  upgrade to put the saved settings back. It never touches
+  `shell.json`: your changes in the panel, and after an enable or an
+  upgrade to put the saved settings back (retried up to five times until
+  the shell has taken it). It never touches
   `/usr/share/omarchy`, the theme's files, or the rest of your Hyprland
   config;
 - generates Lua that Hyprland runs as configuration. Only clamped numbers,
@@ -58,8 +59,9 @@ the source before installing. In short, this plugin:
   `head -c` with a size limit, and a larger file is not parsed at all; what
   a child process prints is kept up to a limit or discarded; every child
   the service waits for has a deadline, after which it is stopped and then
-  killed. The panel's text fields are read-only except the one in use, so
-  an unused field never reads the clipboard;
+  killed. The panel's text fields are read-only unless the panel is open
+  and the field has the focus or the pointer over it, so a field nobody is
+  using never reads the clipboard;
 - reads its settings from the shell's bar configuration, its saved copy, the current
   theme's `colors.toml`, and (when the service stops, to tell a disable from
   a shell restart) `~/.config/omarchy/shell.json` with `jq`, and treats all
