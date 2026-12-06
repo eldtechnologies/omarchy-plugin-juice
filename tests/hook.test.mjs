@@ -292,3 +292,87 @@ test("write fails cleanly when the folder is missing", () => {
   const dir = freshDir()
   assert.notEqual(hook(dir, "write", path.join(dir, "nope", "juice.lua"), "x").status, 0)
 })
+
+test("save creates a private folder and writes the settings privately", () => {
+  const dir = freshDir()
+  const f = path.join(dir, "state", ID, "settings.json")
+  const text = '{\n  "preset": "max"\n}\n'
+  assert.equal(hook(dir, "save", f, text).status, 0)
+  assert.equal(fs.readFileSync(f, "utf8"), text)
+  assert.equal(fs.statSync(f).mode & 0o777, 0o600)
+  assert.equal(fs.statSync(path.dirname(f)).mode & 0o777, 0o700)
+  assert.equal(hook(dir, "save", f, "{}\n").status, 0, "again, into the existing folder")
+  assert.equal(fs.readFileSync(f, "utf8"), "{}\n")
+  assert.deepEqual(fs.readdirSync(path.dirname(f)), ["settings.json"], "no temp files left")
+})
+
+function savedFixture() {
+  const { files } = teardownFixture(JSON.stringify({ version: 1, plugins: [] }))
+  const dir = path.dirname(files.shell)
+  const saved = path.join(dir, "state", ID, "settings.json")
+  const pluginDir = path.join(dir, "plugin")
+  fs.mkdirSync(path.dirname(saved), { recursive: true })
+  fs.writeFileSync(saved, "{}\n")
+  fs.mkdirSync(pluginDir)
+  fs.writeFileSync(path.join(pluginDir, "manifest.json"), "{}")
+  const run = () => hook(dir, "teardown", files.shell, files.juice, files.hypr, ID, "0", saved, pluginDir)
+  return { files, saved, pluginDir, run }
+}
+
+test("teardown keeps the saved settings when the plugin is only disabled", () => {
+  const { files, saved, run } = savedFixture()
+  assert.equal(run().status, 0)
+  assert.equal(fs.existsSync(files.juice), false, "still tore down the look")
+  assert.ok(fs.existsSync(saved))
+})
+
+test("teardown deletes the saved settings once the plugin is removed", () => {
+  const { saved, pluginDir, run } = savedFixture()
+  fs.rmSync(pluginDir, { recursive: true })
+  assert.equal(run().status, 0)
+  assert.equal(fs.existsSync(saved), false)
+  assert.equal(fs.existsSync(path.dirname(saved)), false, "and its folder")
+})
+
+test("teardown keeps the saved settings while the plugin is enabled, even if removed", () => {
+  const { files, saved, pluginDir } = savedFixture()
+  fs.writeFileSync(files.shell, JSON.stringify({ version: 1, plugins: [{ id: ID }] }))
+  fs.rmSync(pluginDir, { recursive: true })
+  const dir = path.dirname(files.shell)
+  hook(dir, "teardown", files.shell, files.juice, files.hypr, ID, "0", saved, pluginDir)
+  assert.ok(fs.existsSync(saved))
+})
+
+test("save tightens an existing folder and refuses a symlinked one", () => {
+  const dir = freshDir()
+  const state = path.join(dir, "state")
+  fs.mkdirSync(state, { mode: 0o755 })
+  assert.equal(hook(dir, "save", path.join(state, "settings.json"), "{}\n").status, 0)
+  assert.equal(fs.statSync(state).mode & 0o777, 0o700)
+
+  const elsewhere = path.join(dir, "elsewhere")
+  fs.mkdirSync(elsewhere)
+  fs.symlinkSync(elsewhere, path.join(dir, "linked"))
+  const r = hook(dir, "save", path.join(dir, "linked", "settings.json"), "{}\n")
+  assert.notEqual(r.status, 0)
+  assert.deepEqual(fs.readdirSync(elsewhere), [], "nothing written through the link")
+})
+
+test("teardown keeps the saved settings when it isn't told the plugin folder", () => {
+  const { files, saved } = savedFixture()
+  const dir = path.dirname(files.shell)
+  hook(dir, "teardown", files.shell, files.juice, files.hypr, ID, "0", saved, "")
+  assert.ok(fs.existsSync(saved))
+})
+
+test("teardown deletes nothing through a symlinked settings folder", () => {
+  const { files, saved, pluginDir } = savedFixture()
+  const dir = path.dirname(files.shell)
+  const real = path.dirname(saved)
+  const linked = path.join(dir, "linked")
+  fs.symlinkSync(real, linked)
+  fs.rmSync(pluginDir, { recursive: true })
+  hook(dir, "teardown", files.shell, files.juice, files.hypr, ID, "0", path.join(linked, "settings.json"), pluginDir)
+  assert.ok(fs.existsSync(saved), "the file behind the link is kept")
+  assert.ok(fs.lstatSync(linked).isSymbolicLink())
+})

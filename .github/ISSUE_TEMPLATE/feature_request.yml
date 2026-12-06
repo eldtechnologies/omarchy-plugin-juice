@@ -1,0 +1,11 @@
+name: Idea
+description: Suggest something Juice could do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like
+      description: What you'd like Juice to do, and when you'd use it.
+    validations:
+      required: true
